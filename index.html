@@ -1,0 +1,203 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+  <meta name="theme-color" content="#142334" />
+  <title>消除我最猛 · 龙口救公主</title>
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='16' fill='%231b354b'/%3E%3Ccircle cx='32' cy='32' r='22' fill='%23ff5a5f'/%3E%3Ccircle cx='25' cy='27' r='4' fill='%23fff'/%3E%3Ccircle cx='39' cy='27' r='4' fill='%23fff'/%3E%3Ccircle cx='25' cy='27' r='2' fill='%231b354b'/%3E%3Ccircle cx='39' cy='27' r='2' fill='%231b354b'/%3E%3Cpath d='M22 40 Q32 48 42 40' stroke='%23ffd166' stroke-width='4' fill='none' stroke-linecap='round'/%3E%3C/svg%3E" />
+  <link rel="stylesheet" href="style.css" />
+</head>
+<body>
+  <div class="app-backdrop" aria-hidden="true"></div>
+
+  <main class="game-shell" id="game-shell">
+    <!-- Top HUD -->
+    <header class="hud-bar">
+      <div class="hud-left">
+        <button class="icon-btn" id="btn-levels" title="选择关卡" aria-label="选择关卡">
+          <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round">
+            <path d="M4 6h16M4 12h16M4 18h16" />
+          </svg>
+        </button>
+        <div class="level-pill" id="level-pill">
+          <span class="level-num" id="hud-level">第 1 关</span>
+          <span class="level-sub" id="hud-subtitle">初入龙谷</span>
+        </div>
+      </div>
+
+      <div class="hud-center">
+        <div class="progress-wrap" title="巨龙剩余鳞片">
+          <div class="progress-label">
+            <span>🐉 龙鳞</span>
+            <strong id="hud-scales">0 / 0</strong>
+          </div>
+          <div class="progress-track">
+            <div class="progress-fill" id="hud-progress-fill"></div>
+          </div>
+        </div>
+      </div>
+
+      <div class="hud-right">
+        <button class="icon-btn" id="btn-sound" title="音效开关" aria-label="音效开关">
+          <svg id="icon-sound-on" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+            <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5" fill="currentColor" fill-opacity="0.2" />
+            <path d="M15.5 8.5a5 5 0 0 1 0 7" />
+            <path d="M18.8 5.8a9 9 0 0 1 0 12.4" />
+          </svg>
+          <svg id="icon-sound-off" class="hidden" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+            <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5" />
+            <line x1="22" y1="9" x2="16" y2="15" />
+            <line x1="16" y1="9" x2="22" y2="15" />
+          </svg>
+        </button>
+        <button class="icon-btn" id="btn-restart" title="重玩本关" aria-label="重玩本关">
+          <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M3 12a9 9 0 1 0 3-6.7L3 8" />
+            <path d="M3 3v5h5" />
+          </svg>
+        </button>
+      </div>
+    </header>
+
+    <!-- Upper Battle Arena (Canvas) -->
+    <section class="arena-section" id="arena-section">
+      <canvas id="arena-canvas"></canvas>
+
+      <!-- Floating badges inside arena -->
+      <div class="arena-overlay-top">
+        <div class="next-color-pill" id="next-color-pill" title="当前龙首最前端颜色">
+          <span class="next-label">优先集火</span>
+          <span class="next-swatch" id="next-swatch"></span>
+          <span class="next-count" id="next-count">×0</span>
+        </div>
+        <div class="combo-badge hidden" id="combo-badge">
+          <span id="combo-text">COMBO ×3</span>
+        </div>
+      </div>
+
+      <div class="freeze-banner hidden" id="freeze-banner">
+        <span>❄️ 寒冰冻结中</span>
+        <strong id="freeze-timer">6.0s</strong>
+      </div>
+
+      <div class="danger-vignette hidden" id="danger-vignette"></div>
+    </section>
+
+    <!-- Middle Turret Dock -->
+    <section class="dock-section" id="dock-section">
+      <div class="dock-header">
+        <span class="dock-title">🔥 炮台阵地</span>
+        <span class="dock-tip" id="dock-tip">点击下方无遮挡炮台出战</span>
+      </div>
+      <div class="dock-slots" id="dock-slots"></div>
+    </section>
+
+    <!-- Lower Cannon Parking Grid -->
+    <section class="board-section" id="board-section">
+      <div class="board-frame">
+        <div class="board-grid" id="board-grid"></div>
+      </div>
+      <!-- Flying cannon animation layer -->
+      <div class="fx-layer" id="fx-layer" aria-hidden="true"></div>
+    </section>
+
+    <!-- Bottom Power-up Bar -->
+    <footer class="powerup-bar" id="powerup-bar">
+      <button class="power-btn" id="pw-slot" data-power="slot">
+        <span class="power-icon">➕</span>
+        <span class="power-name">扩槽位</span>
+        <span class="power-badge" id="pw-slot-count">1</span>
+      </button>
+      <button class="power-btn" id="pw-airlift" data-power="airlift">
+        <span class="power-icon">🧲</span>
+        <span class="power-name">任意出炮</span>
+        <span class="power-badge" id="pw-airlift-count">2</span>
+      </button>
+      <button class="power-btn" id="pw-freeze" data-power="freeze">
+        <span class="power-icon">❄️</span>
+        <span class="power-name">冰冻巨龙</span>
+        <span class="power-badge" id="pw-freeze-count">2</span>
+      </button>
+      <button class="power-btn" id="pw-shuffle" data-power="shuffle">
+        <span class="power-icon">🔀</span>
+        <span class="power-name">阵型洗牌</span>
+        <span class="power-badge" id="pw-shuffle-count">1</span>
+      </button>
+    </footer>
+  </main>
+
+  <!-- Start / Welcome Overlay -->
+  <div class="modal-backdrop" id="modal-start">
+    <div class="modal-card modal-hero">
+      <div class="hero-emblem">🐉 ⚔️ 👑</div>
+      <h1 class="hero-title">消除我最猛</h1>
+      <p class="hero-sub">龙口救公主 · 炮台颜色策略消除</p>
+      <div class="rules-list">
+        <div class="rule-item">
+          <span class="rule-num">1</span>
+          <span>观察上方巨龙<strong>最前端</strong>的龙鳞颜色，点击下方<strong>箭头前方无阻挡</strong>的对应颜色炮台出战。</span>
+        </div>
+        <div class="rule-item">
+          <span class="rule-num">2</span>
+          <span>炮台进入阵地后会自动集火同色龙鳞并击退巨龙，弹药耗尽自动撤离腾出槽位。</span>
+        </div>
+        <div class="rule-item">
+          <span class="rule-num">3</span>
+          <span>别让炮台槽位被无关颜色占满，更别让恶龙逼近公主高塔！善用底部道具逆转局势。</span>
+        </div>
+      </div>
+      <button class="primary-btn" id="btn-start-play">开始营救</button>
+    </div>
+  </div>
+
+  <!-- Result Modal (Victory / Defeat) -->
+  <div class="modal-backdrop hidden" id="modal-result">
+    <div class="modal-card">
+      <div class="result-badge" id="result-badge">🎉</div>
+      <h2 class="result-title" id="result-title">成功救出公主！</h2>
+      <div class="stars-row" id="result-stars">
+        <span class="star">★</span>
+        <span class="star">★</span>
+        <span class="star">★</span>
+      </div>
+      <p class="result-desc" id="result-desc">恶龙已被击溃，公主平安无事！</p>
+      <div class="result-stats">
+        <div class="stat-box">
+          <span class="stat-label">最高连击</span>
+          <strong id="stat-combo">0</strong>
+        </div>
+        <div class="stat-box">
+          <span class="stat-label">击碎龙鳞</span>
+          <strong id="stat-scales">0</strong>
+        </div>
+        <div class="stat-box">
+          <span class="stat-label">安全距离</span>
+          <strong id="stat-safety">100%</strong>
+        </div>
+      </div>
+      <div class="modal-actions">
+        <button class="secondary-btn" id="btn-result-retry">重玩本关</button>
+        <button class="primary-btn" id="btn-result-next">下一关</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Level Select Modal -->
+  <div class="modal-backdrop hidden" id="modal-levels">
+    <div class="modal-card modal-levels-card">
+      <div class="modal-header-row">
+        <h2>选择关卡</h2>
+        <button class="close-btn" id="btn-close-levels" aria-label="关闭">✕</button>
+      </div>
+      <p class="levels-hint">共 12 关 · 逐步解锁方向交错、盲盒炮台、隧道产炮、冰封炮台与双层龙鳞</p>
+      <div class="levels-grid" id="levels-grid"></div>
+    </div>
+  </div>
+
+  <!-- Toast message -->
+  <div class="toast hidden" id="toast"></div>
+
+  <script type="module" src="game.js"></script>
+</body>
+</html>
