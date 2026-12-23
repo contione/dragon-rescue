@@ -1,4 +1,4 @@
-import { sound } from "./audio.js";
+import { sound } from "./audio.js?v=2";
 import { COLORS, DIR_ARROWS, LEVEL_CONFIGS, buildLevel } from "./levels.js";
 import { ArenaRenderer } from "./renderer.js";
 
