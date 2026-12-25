@@ -183,7 +183,11 @@ export class GameRenderer {
     const { w, h } = L;
 
     // Middle plaza background (#aebfd4 — calm soft pastel steel-blue)
-    ctx.fillStyle = "#aebfd4";
+    const plazaGradient = ctx.createLinearGradient(0, 0, 0, L.h);
+    plazaGradient.addColorStop(0, "#bdcde0");
+    plazaGradient.addColorStop(0.58, "#adc1d8");
+    plazaGradient.addColorStop(1, "#92abc6");
+    ctx.fillStyle = plazaGradient;
     ctx.fillRect(0, 0, w, L.trayTop);
 
     // Compact snow-white strip behind the peeking cat (only 0 .. boardTop!)

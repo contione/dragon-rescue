@@ -32,7 +32,7 @@ html, body {
   max-height: 932px;
   margin: 0 auto;
   overflow: hidden;
-  background: #aebfd4;
+  background: linear-gradient(180deg, #bdcde0 0%, #9db4cf 100%);
   box-shadow: 0 24px 60px rgba(16, 28, 46, 0.42);
 }
 
@@ -61,8 +61,8 @@ html, body {
 /* Top-Left Level + Tier Pill + Blue Pause Button (Overlaps Frame Corner like Image 1!) */
 .top-left-float {
   position: absolute;
-  top: 10px;
-  left: 8px;
+  top: 11px;
+  left: 10px;
   z-index: 15;
   display: flex;
   flex-direction: column;
@@ -71,6 +71,11 @@ html, body {
 }
 
 .level-row {
+  padding: 3px 7px 3px 8px;
+  border: 1px solid rgba(255, 255, 255, 0.52);
+  border-radius: 999px;
+  background: rgba(31, 45, 68, 0.48);
+  box-shadow: 0 3px 10px rgba(24, 38, 62, 0.2), inset 0 1px 0 rgba(255, 255, 255, 0.24);
   display: flex;
   align-items: center;
   gap: 5px;
@@ -101,8 +106,8 @@ html, body {
 }
 
 .blue-pause-btn {
-  width: 36px;
-  height: 36px;
+  width: 42px;
+  height: 42px;
   border-radius: 50%;
   border: 2.4px solid #ffffff;
   background: linear-gradient(180deg, #52a4ff 0%, #2070de 100%);
@@ -121,13 +126,13 @@ html, body {
 /* Top-Right Capsule */
 .top-right-capsule {
   position: absolute;
-  top: 10px;
-  right: 9px;
+  top: 11px;
+  right: 10px;
   z-index: 15;
   display: inline-flex;
   align-items: center;
-  height: 30px;
-  padding: 0 3px;
+  height: 36px;
+  padding: 0 4px;
   border-radius: 999px;
   background: rgba(255, 255, 255, 0.86);
   border: 1.4px solid rgba(145, 162, 188, 0.48);
@@ -136,8 +141,8 @@ html, body {
 }
 
 .cap-btn {
-  width: 30px;
-  height: 26px;
+  width: 34px;
+  height: 31px;
   border: none;
   background: transparent;
   color: #243248;
@@ -157,8 +162,13 @@ html, body {
 /* Right Plaza Speed x1/x2 Toggle Button (Exact Match to Image 1!) */
 .speed-toggle-btn {
   position: absolute;
-  top: 51.2%;
-  right: 7px;
+  top: 51%;
+  right: 9px;
+  padding: 5px 5px 6px;
+  border: 1px solid rgba(255, 255, 255, 0.55);
+  border-radius: 18px;
+  background: rgba(36, 57, 84, 0.25);
+  box-shadow: 0 4px 12px rgba(22, 39, 63, 0.18), inset 0 1px 0 rgba(255, 255, 255, 0.22);
   z-index: 15;
   border: none;
   background: transparent;
@@ -174,8 +184,8 @@ html, body {
 }
 
 .speed-circle {
-  width: 32px;
-  height: 32px;
+  width: 36px;
+  height: 36px;
   border-radius: 50%;
   border: 2px solid #ffffff;
   background: linear-gradient(180deg, #5ec4ff 0%, #2b8be6 100%);
@@ -226,7 +236,7 @@ html, body {
   left: 0;
   right: 0;
   bottom: 0;
-  height: 74px;
+  height: 82px;
   z-index: 16;
   pointer-events: none;
 }
@@ -236,7 +246,7 @@ html, body {
   left: 0;
   right: 0;
   bottom: 0;
-  height: 28px;
+  height: 27px;
   background: linear-gradient(180deg, #686ed4 0%, #565bc0 100%);
   border-top: 1.5px solid rgba(255, 255, 255, 0.35);
   display: flex;
@@ -255,7 +265,7 @@ html, body {
   position: absolute;
   left: 12px;
   right: 12px;
-  bottom: 4px;
+  bottom: 3px;
   display: flex;
   align-items: center;
   justify-content: space-around;
@@ -283,8 +293,8 @@ html, body {
 
 .round-tool-circle {
   position: relative;
-  width: 54px;
-  height: 54px;
+  width: 58px;
+  height: 58px;
   border-radius: 50%;
   border: 2.8px solid #ffffff;
   background: radial-gradient(circle at 35% 28%, #90d5ff 0%, #44a4f5 62%, #2982db 100%);
@@ -313,7 +323,7 @@ html, body {
 }
 
 .round-tool-label {
-  margin-top: -5px;
+  margin-top: -6px;
   position: relative;
   z-index: 2;
   font-size: 12.5px;
@@ -326,6 +336,11 @@ html, body {
     -1.4px  1.4px 0 #1f1b2e,
      1.4px  1.4px 0 #1f1b2e,
      0      1.8px 0 #1f1b2e;
+}
+
+@media (max-height: 720px) {
+  .bottom-bar-wrap { height: 76px; }
+  .round-tool-circle { width: 54px; height: 54px; }
 }
 
 /* Modals */
