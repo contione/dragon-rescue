@@ -12,7 +12,18 @@ const STORAGE_KEY = "xiaochu_pixel_cars_v7";
 function loadProgress() {
   try {
     const raw = localStorage.getItem(STORAGE_KEY);
-    if (raw) return JSON.parse(raw);
+    if (raw) {
+      const parsed = JSON.parse(raw);
+      const maxLevel = LEVEL_CONFIGS.length;
+      const unlocked = Number.isFinite(Number(parsed?.unlocked))
+        ? Math.min(maxLevel, Math.max(1, Math.floor(Number(parsed.unlocked))))
+        : 1;
+      const current = Number.isFinite(Number(parsed?.current))
+        ? Math.min(maxLevel, Math.max(1, Math.floor(Number(parsed.current))))
+        : 1;
+      const stars = parsed?.stars && typeof parsed.stars === "object" ? parsed.stars : {};
+      return { unlocked, current: Math.min(current, unlocked), stars };
+    }
   } catch {}
   return { unlocked: 1, current: 1, stars: {} };
 }
@@ -119,7 +130,7 @@ class PixelCarPuzzleGame {
     });
 
     document.getElementById("btn-close-levels").addEventListener("click", () => {
-      this.modalLevels.classList.add("hidden");
+      this.closeLevelsModal();
     });
 
     document.getElementById("btn-sound").addEventListener("click", () => {
@@ -348,7 +359,12 @@ class PixelCarPuzzleGame {
   unlockExtraSlot() {
     const st = this.state;
     if (st.unlockedSlots >= 6) return;
-    if (st.tools.upgrade > 0) st.tools.upgrade--;
+    if (st.status !== "playing") return;
+    if (st.tools.upgrade <= 0) {
+      this.showToast("本关「升级」次数已用完");
+      return;
+    }
+    st.tools.upgrade--;
     st.unlockedSlots = 6;
     st.slotFlash[5] = 1;
     st.jamTimer = 0;
@@ -957,6 +973,7 @@ class PixelCarPuzzleGame {
   }
 
   openLevelsModal() {
+    if (this.state?.status === "playing") this.state.status = "paused";
     const grid = document.getElementById("levels-grid");
     grid.innerHTML = "";
     const maxUnlocked = this.progress.unlocked || 1;
@@ -1004,13 +1021,20 @@ class PixelCarPuzzleGame {
           this.showToast(`请先通关第 ${maxUnlocked} 关（或点右上角「全部解锁」）`);
           return;
         }
-        this.modalLevels.classList.add("hidden");
+        this.closeLevelsModal();
         this.loadLevel(cfg.id);
       });
       grid.appendChild(card);
     });
 
     this.modalLevels.classList.remove("hidden");
+    document.getElementById("btn-levels").setAttribute("aria-expanded", "true");
+  }
+
+  closeLevelsModal() {
+    this.modalLevels.classList.add("hidden");
+    document.getElementById("btn-levels").setAttribute("aria-expanded", "false");
+    if (this.state?.status === "paused") this.state.status = "playing";
   }
 }
 
