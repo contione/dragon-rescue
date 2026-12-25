@@ -210,13 +210,13 @@ class SoundManager {
     this.tone(175, 0.09, "triangle", 0.14, 105);
   }
 
-  // Soft rapid bubbly droplet pop as pixel blocks dive into car!
+  // Soft rhythmic bubbly droplet pop as walking block-people hop into car!
   playPixelPop(combo = 1) {
     const nowMs = performance.now();
-    if (nowMs - this.lastPopAt < 34) return;
+    if (nowMs - this.lastPopAt < 58) return;
     this.lastPopAt = nowMs;
     const note = POP_NOTES[(Math.max(1, combo) - 1) % POP_NOTES.length];
-    this.tone(note, 0.075, "sine", 0.13, note * 1.18);
+    this.tone(note, 0.08, "sine", 0.13, note * 1.16);
   }
 
   // Car reaches 0 and pops 👍!

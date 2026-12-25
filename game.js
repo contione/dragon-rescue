@@ -1,11 +1,11 @@
-import { sound } from "./audio.js?v=5";
+import { sound } from "./audio.js?v=6";
 import {
   PALETTE,
   LEVEL_CONFIGS,
   buildLevel,
   getExposedPixels
-} from "./levels.js?v=5";
-import { GameRenderer } from "./renderer.js?v=5";
+} from "./levels.js?v=6";
+import { GameRenderer } from "./renderer.js?v=6";
 
 const STORAGE_KEY = "xiaochu_pixel_cars_v5";
 
@@ -262,7 +262,8 @@ class PixelCarPuzzleGame {
       maxSeats: car.maxSeats,
       arrived: false,
       incoming: 0,
-      bounce: 0
+      bounce: 0,
+      pullCooldown: 0
     };
 
     const L = this.renderer.layout;
@@ -289,7 +290,7 @@ class PixelCarPuzzleGame {
       th: targetSlot.h * 0.94,
       maxTilt: Math.max(-0.42, Math.min(0.42, dx * 0.0028)),
       t: 0,
-      duration: 0.24
+      duration: 0.34
     });
 
     sound.playCarDeploy();
@@ -336,7 +337,7 @@ class PixelCarPuzzleGame {
         while (colCar.seats - colCar.incoming > 0 && swept < 25) {
           const pos = this.findAnyPixelOfColor(colCar.color);
           if (!pos) break;
-          this.launchRunnerToCollector(pos.r, pos.c, colCar);
+          this.launchRunnerToCollector(pos.r, pos.c, colCar, pos.c, swept * 0.045);
           swept++;
         }
         if (swept >= 25) break;
@@ -495,7 +496,7 @@ class PixelCarPuzzleGame {
       while (colCar.seats - colCar.incoming > 0 && pulled < 28) {
         const pos = this.findAnyPixelOfColor(colCar.color);
         if (!pos) break;
-        this.launchRunnerToCollector(pos.r, pos.c, colCar);
+        this.launchRunnerToCollector(pos.r, pos.c, colCar, pos.c, pulled * 0.045);
         pulled++;
       }
       if (pulled >= 28) break;
@@ -716,7 +717,7 @@ class PixelCarPuzzleGame {
     }
   }
 
-  launchRunnerToCollector(r, c, collectorCar) {
+  launchRunnerToCollector(r, c, collectorCar, exitCol = c, extraDelay = 0) {
     const st = this.state;
     const L = this.renderer.layout;
     const blk = st.board[r][c];
@@ -727,6 +728,10 @@ class PixelCarPuzzleGame {
     const sx = L.boardLeft + (c + 0.5) * L.cell;
     const sy = L.boardTop + (r + 0.5) * L.cell;
 
+    // Sidewalk exit waypoint right below the carved breach so walkers march out cleanly onto the plaza!
+    const wx = L.boardLeft + (exitCol + 0.5) * L.cell + (Math.random() - 0.5) * 6;
+    const wy = L.boardBottom + 7;
+
     let tx;
     let ty;
     if (collectorCar.isVip) {
@@ -736,54 +741,66 @@ class PixelCarPuzzleGame {
       const sIdx = st.dock.indexOf(collectorCar);
       const sl = L.slots[Math.max(0, sIdx)];
       tx = sl.x;
-      ty = sl.y - sl.h * 0.38; // Right into the car's front hood!
+      ty = sl.y - sl.h * 0.38;
     }
+
+    const d1 = Math.hypot(wx - sx, wy - sy);
+    const d2 = Math.hypot(tx - wx, ty - wy);
+    const totalDist = Math.max(30, d1 + d2);
+    // Natural chibi trotting speed (~195 px/s -> ~0.62s to 1.05s walk so every little step is clearly visible!)
+    const duration = Math.max(0.58, Math.min(1.12, totalDist / 195)) + (Math.random() - 0.5) * 0.06;
+    const splitU = Math.min(0.62, d1 / totalDist);
 
     st.runners.push({
       color: blk.color,
       targetCar: collectorCar,
       sx,
       sy,
-      cx: (sx + tx) / 2 + (Math.random() - 0.5) * 26,
-      cy: (sy + ty) / 2 + 8,
+      wx,
+      wy,
+      splitU,
+      cx: (wx + tx) / 2 + (Math.random() - 0.5) * 14,
+      cy: (wy + ty) / 2 + 4,
       tx,
       ty,
-      t: 0,
-      duration: 0.23 + Math.random() * 0.06
+      phase: Math.random() * Math.PI * 2,
+      t: -extraDelay,
+      duration
     });
   }
 
-  // Exact In-Place Bottom-Connected Flood-Fill Cascade!
+  // Per-car rhythmic marching dispatch (~1 walker every 0.105s per car -> lively visible conga-line parade!)
   updateFrontierCollection(dt) {
     const st = this.state;
-    st.collectCooldown -= dt;
-    if (st.collectCooldown > 0) return;
 
-    // Gather all active parked cars (VIP cars + Dock slot cars left-to-right) with open capacity
     const collectors = [
       ...st.vipCars.filter((c) => c.seats - c.incoming > 0),
       ...st.dock.filter((c) => c && c.arrived && c.seats - c.incoming > 0)
     ];
     if (collectors.length === 0) return;
 
+    let anyReady = false;
+    for (const car of collectors) {
+      car.pullCooldown = (car.pullCooldown || 0) - dt;
+      if (car.pullCooldown <= 0) anyReady = true;
+    }
+    if (!anyReady) return;
+
     const exposed = getExposedPixels(st.board);
     if (exposed.length === 0) return;
 
-    // Launch up to 4 matching blocks per 0.036s tick (~110 blocks/sec across multiple cars—rapid lively streams!)
-    let launched = 0;
-    for (const px of exposed) {
-      const matchCar = collectors.find(
-        (car) => car.color === px.color && car.seats - car.incoming > 0
-      );
-      if (matchCar) {
-        this.launchRunnerToCollector(px.r, px.c, matchCar);
-        launched++;
-        if (launched >= 4) break;
-      }
-    }
+    // Sort exposed bottom-first so closer curb walkers step out first in an orderly line!
+    exposed.sort((a, b) => b.r - a.r);
 
-    if (launched > 0) {
-      st.collectCooldown = 0.036;
+    for (const car of collectors) {
+      if ((car.pullCooldown || 0) > 0 || car.seats - car.incoming <= 0) continue;
+
+      const idx = exposed.findIndex((px) => px.color === car.color && st.board[px.r][px.c] !== null);
+      if (idx !== -1) {
+        const px = exposed.splice(idx, 1)[0];
+        this.launchRunnerToCollector(px.r, px.c, car, px.exitC ?? px.c);
+        car.pullCooldown = 0.105;
+      }
     }
   }
 

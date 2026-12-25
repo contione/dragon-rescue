@@ -1,4 +1,4 @@
-import { PALETTE } from "./levels.js?v=5";
+import { PALETTE } from "./levels.js?v=6";
 
 function roundRectPath(ctx, x, y, w, h, r) {
   const rad = Math.max(0, Math.min(r, Math.abs(w) / 2, Math.abs(h) / 2));
@@ -735,43 +735,84 @@ export class GameRenderer {
     ctx.restore();
   }
 
-  // Little colored block-people running swiftly from their pixel coordinate into the car's front hood!
+  // Little colored block-people visibly waddling & trotting out of the breach and across the plaza into the car!
   drawRunningBlocks(ctx, L, state) {
-    const s = Math.max(10, L.cell * 1.05);
+    const baseS = Math.max(12, L.cell * 1.18);
     for (const rb of state.runners) {
       if (rb.t < 0) continue;
       const theme = PALETTE[rb.color];
       const u = Math.min(1, rb.t / rb.duration);
-      const inv = 1 - u;
-      const x = inv * inv * rb.sx + 2 * inv * u * rb.cx + u * u * rb.tx;
-      const y = inv * inv * rb.sy + 2 * inv * u * rb.cy + u * u * rb.ty;
-      const stride = Math.sin(u * Math.PI * 7) * 2.6;
-      const hop = Math.abs(Math.sin(u * Math.PI * 3.5)) * 4;
+
+      // 2-stage natural walking path:
+      // Stage 1 (0 .. rb.splitU): walk down out of the carved breach to the bottom sidewalk (rb.wx, rb.wy)
+      // Stage 2 (rb.splitU .. 1): trot across the open plaza to the car's front hood (rb.tx, rb.ty)!
+      let x;
+      let y;
+      if (u <= rb.splitU && rb.splitU > 0.02) {
+        const p = u / rb.splitU;
+        x = rb.sx + (rb.wx - rb.sx) * p;
+        y = rb.sy + (rb.wy - rb.sy) * p;
+      } else {
+        const p = rb.splitU < 0.98 ? (u - rb.splitU) / (1 - rb.splitU) : u;
+        const inv = 1 - p;
+        x = inv * inv * rb.wx + 2 * inv * p * rb.cx + p * p * rb.tx;
+        y = inv * inv * rb.wy + 2 * inv * p * rb.cy + p * p * rb.ty;
+      }
+
+      // Expressive chibi walking cycle: ~5.5 full left-right steps along the walk + cute dive hop at the end!
+      const walkCycle = rb.t * 21 + rb.phase;
+      const stepWave = Math.sin(walkCycle);
+      const stepBounce = Math.abs(stepWave) * 3.2;
+      const diveArc = u > 0.84 ? Math.sin(((u - 0.84) / 0.16) * Math.PI) * 8 : 0;
+      const waddleTilt = stepWave * 0.16;
+      const s = u > 0.9 ? baseS * (1 - (u - 0.9) * 2.2) : baseS;
 
       ctx.save();
-      ctx.fillStyle = "rgba(22, 34, 52, 0.24)";
+      // Ground footstep shadow
+      ctx.fillStyle = "rgba(20, 32, 50, 0.26)";
       ctx.beginPath();
-      ctx.ellipse(x, y + s * 0.55, s * 0.38, 2.2, 0, 0, Math.PI * 2);
+      ctx.ellipse(x, y + s * 0.62, s * 0.42, 2.5, 0, 0, Math.PI * 2);
       ctx.fill();
 
-      ctx.translate(x, y - hop);
+      ctx.translate(x, y - stepBounce - diveArc);
+      ctx.rotate(waddleTilt);
 
-      // Running little legs
+      // Alternating stepping legs (one lifts forward, one pushes back!)
+      const leftLegLift = Math.max(0, stepWave) * 2.8;
+      const rightLegLift = Math.max(0, -stepWave) * 2.8;
+      const legW = Math.max(2.6, s * 0.23);
+      const legH = Math.max(4.2, s * 0.36);
+
       ctx.fillStyle = theme.dark;
-      ctx.fillRect(-s * 0.26, s * 0.32 + stride * 0.4, s * 0.2, s * 0.32);
-      ctx.fillRect(s * 0.08, s * 0.32 - stride * 0.4, s * 0.2, s * 0.32);
-
-      // Glossy cube head/body
-      ctx.fillStyle = theme.dark;
-      roundRectPath(ctx, -s / 2, -s / 2 + 1.6, s, s, 3);
+      roundRectPath(ctx, -s * 0.3, s * 0.26 - leftLegLift, legW, legH, 1.5);
+      ctx.fill();
+      roundRectPath(ctx, s * 0.07, s * 0.26 - rightLegLift, legW, legH, 1.5);
       ctx.fill();
 
-      ctx.fillStyle = theme.body;
-      roundRectPath(ctx, -s / 2, -s / 2, s, s * 0.92, 3);
-      ctx.fill();
-
+      // Cute swinging little arms on left & right sides
       ctx.fillStyle = theme.roof;
-      roundRectPath(ctx, -s / 2 + 1, -s / 2 + 0.8, s - 2, s * 0.36, 2);
+      roundRectPath(ctx, -s * 0.56, -s * 0.06 + stepWave * 1.8, s * 0.16, s * 0.32, 1.5);
+      ctx.fill();
+      roundRectPath(ctx, s * 0.4, -s * 0.06 - stepWave * 1.8, s * 0.16, s * 0.32, 1.5);
+      ctx.fill();
+
+      // 3D cube torso/head shadow bevel
+      ctx.fillStyle = theme.dark;
+      roundRectPath(ctx, -s * 0.45, -s * 0.46 + 1.8, s * 0.9, s * 0.84, 3.2);
+      ctx.fill();
+
+      // Plump glossy block head/body
+      ctx.fillStyle = theme.body;
+      roundRectPath(ctx, -s * 0.45, -s * 0.46, s * 0.9, s * 0.78, 3.2);
+      ctx.fill();
+
+      ctx.strokeStyle = "rgba(15, 23, 38, 0.3)";
+      ctx.lineWidth = 0.9;
+      ctx.stroke();
+
+      // Top glossy highlight + tiny white shine dot
+      ctx.fillStyle = theme.roof;
+      roundRectPath(ctx, -s * 0.38, -s * 0.41, s * 0.76, s * 0.28, 2);
       ctx.fill();
 
       ctx.restore();

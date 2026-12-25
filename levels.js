@@ -37,17 +37,19 @@ function mulberry32(seed) {
   };
 }
 
-// Compute all currently exposed pixel coordinates {r, c, color} reachable from the bottom open plaza!
+// Compute all currently exposed pixel coordinates {r, c, color, exitC} reachable from the bottom open plaza!
 export function getExposedPixels(board) {
   const H = board.length;
   const W = board[0].length;
   const visitedEmpty = Array.from({ length: H }, () => Array(W).fill(false));
+  const emptyExitCol = Array.from({ length: H }, () => Array(W).fill(-1));
   const queue = [];
 
-  // Seed BFS from all empty cells on the bottom curb row (H - 1)
+  // Seed BFS from all empty cells on the bottom curb row (H - 1), tracking which curb column each path exits from!
   for (let c = 0; c < W; c++) {
     if (board[H - 1][c] === null) {
       visitedEmpty[H - 1][c] = true;
+      emptyExitCol[H - 1][c] = c;
       queue.push([H - 1, c]);
     }
   }
@@ -62,11 +64,13 @@ export function getExposedPixels(board) {
 
   while (head < queue.length) {
     const [r, c] = queue[head++];
+    const exC = emptyExitCol[r][c];
     for (const [dr, dc] of dirs) {
       const nr = r + dr;
       const nc = c + dc;
       if (nr >= 0 && nr < H && nc >= 0 && nc < W && !visitedEmpty[nr][nc] && board[nr][nc] === null) {
         visitedEmpty[nr][nc] = true;
+        emptyExitCol[nr][nc] = exC;
         queue.push([nr, nc]);
       }
     }
@@ -78,19 +82,24 @@ export function getExposedPixels(board) {
     for (let c = 0; c < W; c++) {
       const cell = board[r][c];
       if (cell === null) continue;
-      let isExp = r === H - 1;
-      if (!isExp) {
+      let isExp = false;
+      let exitC = c;
+      if (r === H - 1) {
+        isExp = true;
+        exitC = c;
+      } else {
         for (const [dr, dc] of dirs) {
           const nr = r + dr;
           const nc = c + dc;
           if (nr >= 0 && nr < H && nc >= 0 && nc < W && visitedEmpty[nr][nc]) {
             isExp = true;
+            exitC = emptyExitCol[nr][nc];
             break;
           }
         }
       }
       if (isExp) {
-        exposed.push({ r, c, color: cell.color || cell });
+        exposed.push({ r, c, color: cell.color || cell, exitC });
       }
     }
   }
