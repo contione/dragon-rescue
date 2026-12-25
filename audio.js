@@ -1,27 +1,47 @@
-// Synthesized Toy-Arcade & Marimba Web Audio SFX with WeChat iOS/Android unlock support
+// Cheerful Electronic/Marimba BGM + Bubbly Droplet SFX (WeChat iOS/Android compatible)
 
 const SILENT_WAV_DATA_URI =
   "data:audio/wav;base64,UklGRigAAABXQVZFZm10IBIAAAABAAEARKwAAIhYAQACABAAAABkYXRhAgAAAAEA";
 
-// Pentatonic major scale frequencies for joyful escalating passenger-boarding chimes
-const PENTATONIC = [
-  523.25, 587.33, 659.25, 783.99, 880.0,
-  1046.5, 1174.66, 1318.51, 1567.98, 1760.0
+// Upbeat, light casual puzzle melody loop (C major / A minor pentatonic bounce)
+const BGM_STEPS = [
+  { m: 523.25, b: 261.63 },
+  { m: 659.25, b: null },
+  { m: 783.99, b: 392.0 },
+  { m: 659.25, b: null },
+  { m: 880.0, b: 220.0 },
+  { m: 783.99, b: null },
+  { m: 659.25, b: 329.63 },
+  { m: 587.33, b: null },
+  { m: 523.25, b: 174.61 },
+  { m: 587.33, b: null },
+  { m: 659.25, b: 261.63 },
+  { m: 783.99, b: null },
+  { m: 659.25, b: 196.0 },
+  { m: 587.33, b: null },
+  { m: 523.25, b: 246.94 },
+  { m: null, b: null }
+];
+
+const POP_NOTES = [
+  587.33, 659.25, 783.99, 880.0, 1046.5, 1174.66, 1318.51, 1567.98
 ];
 
 class SoundManager {
   constructor() {
     this.ctx = null;
     this.muted = false;
+    this.bgmEnabled = true;
     this.unlocked = false;
     this.unlockAudioEl = null;
-    this.lastBoardSoundAt = 0;
+    this.lastPopAt = 0;
+    this.bgmStep = 0;
+    this.bgmTimer = null;
     this.setupMobileUnlock();
   }
 
   setupMobileUnlock() {
     if (typeof window === "undefined") return;
-
     const handleGesture = () => this.unlock();
 
     window.addEventListener("touchstart", handleGesture, { passive: true, capture: true });
@@ -31,8 +51,11 @@ class SoundManager {
     document.addEventListener("WeixinJSBridgeReady", handleGesture, false);
 
     document.addEventListener("visibilitychange", () => {
-      if (!document.hidden && this.ctx && this.ctx.state !== "running") {
-        this.ctx.resume().catch(() => {});
+      if (document.hidden) {
+        this.stopBgmLoop();
+      } else if (this.ctx) {
+        if (this.ctx.state !== "running") this.ctx.resume().catch(() => {});
+        if (!this.muted && this.bgmEnabled) this.startBgmLoop();
       }
     });
   }
@@ -40,9 +63,7 @@ class SoundManager {
   ensureContext() {
     if (!this.ctx) {
       const AudioCtx = window.AudioContext || window.webkitAudioContext;
-      if (AudioCtx) {
-        this.ctx = new AudioCtx();
-      }
+      if (AudioCtx) this.ctx = new AudioCtx();
     }
     return this.ctx;
   }
@@ -90,15 +111,46 @@ class SoundManager {
     if (ctx && ctx.state === "running") {
       this.unlocked = true;
     }
+
+    if (!this.muted && this.bgmEnabled && !this.bgmTimer) {
+      this.startBgmLoop();
+    }
   }
 
   init() {
     this.unlock();
   }
 
+  startBgmLoop() {
+    if (this.bgmTimer || this.muted || !this.bgmEnabled) return;
+    this.bgmTimer = setInterval(() => {
+      if (this.muted || !this.bgmEnabled || !this.ctx || this.ctx.state !== "running") return;
+      const step = BGM_STEPS[this.bgmStep % BGM_STEPS.length];
+      this.bgmStep++;
+      if (step.m) {
+        this._scheduleTone(this.ctx, step.m, 0.15, "triangle", 0.032, null, 0);
+      }
+      if (step.b) {
+        this._scheduleTone(this.ctx, step.b, 0.22, "sine", 0.035, null, 0);
+      }
+    }, 215);
+  }
+
+  stopBgmLoop() {
+    if (this.bgmTimer) {
+      clearInterval(this.bgmTimer);
+      this.bgmTimer = null;
+    }
+  }
+
   toggleMute() {
     this.muted = !this.muted;
-    if (!this.muted) this.unlock();
+    if (this.muted) {
+      this.stopBgmLoop();
+    } else {
+      this.unlock();
+      this.startBgmLoop();
+    }
     return this.muted;
   }
 
@@ -114,17 +166,17 @@ class SoundManager {
       }
 
       gain.gain.setValueAtTime(0.0001, now);
-      gain.gain.linearRampToValueAtTime(gainVal, now + 0.01);
+      gain.gain.linearRampToValueAtTime(gainVal, now + 0.008);
       gain.gain.exponentialRampToValueAtTime(0.0001, now + duration);
 
       osc.connect(gain);
       gain.connect(ctx.destination);
       osc.start(now);
-      osc.stop(now + duration + 0.025);
+      osc.stop(now + duration + 0.02);
     } catch {}
   }
 
-  tone(freq, duration, type = "sine", gainVal = 0.15, slideTo = null, delay = 0) {
+  tone(freq, duration, type = "sine", gainVal = 0.14, slideTo = null, delay = 0) {
     if (this.muted) return;
     const ctx = this.ensureContext();
     if (!ctx) return;
@@ -143,49 +195,39 @@ class SoundManager {
     }
   }
 
-  // Car pulls out of parking spot
-  playCarMove() {
-    this.tone(280, 0.11, "triangle", 0.15, 520);
+  // Car leaps up into dock slot
+  playCarDeploy() {
+    this.tone(330, 0.11, "triangle", 0.15, 620);
   }
 
-  // Car parks neatly into diagonal bay
-  playPark() {
-    this.tone(440, 0.08, "sine", 0.12, 560);
+  // Car lands in upright dashed slot
+  playCarLand() {
+    this.tone(480, 0.07, "sine", 0.11, 580);
   }
 
-  // Blocked car rubbery bonk
+  // Tapped a non-top car or full dock
   playBlocked() {
-    this.tone(165, 0.09, "triangle", 0.16, 95);
-    this.tone(125, 0.1, "sine", 0.12, 80, 0.04);
+    this.tone(175, 0.09, "triangle", 0.14, 105);
   }
 
-  // Passenger hops aboard bus (escalating pentatonic marimba pop!)
-  playBoard(combo = 1) {
+  // Soft rapid bubbly droplet pop as pixel blocks dive into car!
+  playPixelPop(combo = 1) {
     const nowMs = performance.now();
-    if (nowMs - this.lastBoardSoundAt < 36) return;
-    this.lastBoardSoundAt = nowMs;
-    const note = PENTATONIC[(Math.max(1, combo) - 1) % PENTATONIC.length];
-    this.tone(note, 0.095, "sine", 0.14, note * 1.06);
+    if (nowMs - this.lastPopAt < 34) return;
+    this.lastPopAt = nowMs;
+    const note = POP_NOTES[(Math.max(1, combo) - 1) % POP_NOTES.length];
+    this.tone(note, 0.075, "sine", 0.13, note * 1.18);
   }
 
-  // Bus reaches 0 seats (full!) and departs with cheerful double horn + sparkle
-  playBusDepart() {
-    this.tone(587.33, 0.09, "triangle", 0.14, 620);
-    this.tone(783.99, 0.13, "triangle", 0.15, 880, 0.075);
+  // Car reaches 0 and pops 👍!
+  playCarComplete() {
+    this.tone(659.25, 0.09, "triangle", 0.14, 783.99);
+    this.tone(987.77, 0.14, "sine", 0.15, 1174.66, 0.065);
   }
 
-  playReveal() {
-    this.tone(660, 0.1, "sine", 0.12, 990);
-  }
-
-  playIceShatter() {
-    this.tone(1046, 0.09, "triangle", 0.12, 1560);
-    this.tone(1318, 0.11, "sine", 0.1, 1860, 0.05);
-  }
-
-  playPowerup() {
+  playTool() {
     this.tone(523.25, 0.09, "triangle", 0.15, 659.25);
-    this.tone(659.25, 0.14, "triangle", 0.15, 1046.5, 0.07);
+    this.tone(783.99, 0.14, "triangle", 0.15, 1046.5, 0.07);
   }
 
   playVictory() {
@@ -198,7 +240,7 @@ class SoundManager {
   playDefeat() {
     const notes = [392, 349.23, 311.13, 261.63];
     notes.forEach((n, i) => {
-      this.tone(n, 0.22, "triangle", 0.13, null, i * 0.11);
+      this.tone(n, 0.22, "triangle", 0.12, null, i * 0.11);
     });
   }
 }

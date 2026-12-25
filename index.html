@@ -3,201 +3,187 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
-  <meta name="theme-color" content="#7d94b5" />
-  <title>消除我最猛 · 滑动挪车消除图案</title>
-  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='18' fill='%238aa1c2'/%3E%3Crect x='10' y='18' width='44' height='28' rx='10' fill='%23ff4749'/%3E%3Crect x='36' y='22' width='12' height='20' rx='4' fill='%23233042'/%3E%3Cpath d='M18 32h13m0 0l-5-5m5 5l-5 5' stroke='%23fff' stroke-width='4.5' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E" />
-  <link rel="stylesheet" href="style.css?v=4" />
+  <meta name="theme-color" content="#a8b9cf" />
+  <title>消除我最猛 · 像素萌宠挪车消除</title>
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='18' fill='%237690ab'/%3E%3Crect x='16' y='10' width='32' height='44' rx='11' fill='%2350cf11' stroke='%231b2432' stroke-width='2.5'/%3E%3Crect x='20' y='20' width='24' height='22' rx='5' fill='%231b2432'/%3E%3Crect x='22' y='24' width='20' height='15' rx='4' fill='%2372f030'/%3E%3Ctext x='32' y='36' font-family='sans-serif' font-size='13' font-weight='900' text-anchor='middle' fill='%23fff' stroke='%23141a24' stroke-width='2.5' paint-order='stroke'%3E20%3C/text%3E%3C/svg%3E" />
+  <link rel="stylesheet" href="style.css?v=5" />
 </head>
 <body>
-  <div class="ambient-bg" aria-hidden="true"></div>
+  <div class="desktop-backdrop" aria-hidden="true"></div>
 
-  <main class="app-frame" id="app-frame">
-    <!-- Crisp Casual Top Header -->
-    <header class="top-hud">
-      <div class="hud-group">
-        <button class="toy-icon-btn" id="btn-levels" title="关卡选择" aria-label="关卡选择">
-          <svg viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round">
-            <rect x="3.5" y="3.5" width="7" height="7" rx="2" />
-            <rect x="13.5" y="3.5" width="7" height="7" rx="2" />
-            <rect x="3.5" y="13.5" width="7" height="7" rx="2" />
-            <rect x="13.5" y="13.5" width="7" height="7" rx="2" />
-          </svg>
+  <main class="phone-stage" id="phone-stage">
+    <!-- Full-Bleed 60fps 2.5D Game World Canvas -->
+    <canvas id="game-canvas"></canvas>
+
+    <!-- Floating Top-Left Level Text & Blue Pause/Levels Button -->
+    <div class="top-left-float">
+      <div class="level-stroke-text" id="hud-level">第1关</div>
+      <button class="blue-pause-btn" id="btn-levels" title="关卡与暂停" aria-label="关卡与暂停">
+        <svg viewBox="0 0 24 24" width="18" height="18" fill="#ffffff">
+          <rect x="6.5" y="5" width="4" height="14" rx="2" />
+          <rect x="13.5" y="5" width="4" height="14" rx="2" />
+        </svg>
+      </button>
+    </div>
+
+    <!-- Floating Top-Right Mini-Program Style Capsule (Sound + Restart) -->
+    <div class="top-right-capsule">
+      <button class="cap-btn" id="btn-sound" title="音乐与音效" aria-label="音乐与音效">
+        <svg id="icon-sound-on" viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round">
+          <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5" fill="currentColor" fill-opacity="0.2" />
+          <path d="M15.5 8.5a5 5 0 0 1 0 7" />
+          <path d="M18.8 5.8a9 9 0 0 1 0 12.4" />
+        </svg>
+        <svg id="icon-sound-off" class="hidden" viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round">
+          <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5" />
+          <line x1="22" y1="9" x2="16" y2="15" />
+          <line x1="16" y1="9" x2="22" y2="15" />
+        </svg>
+      </button>
+      <span class="cap-divider"></span>
+      <button class="cap-btn" id="btn-restart" title="重玩本关" aria-label="重玩本关">
+        <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M3 12a9 9 0 1 0 3-6.7L3 8" />
+          <path d="M3 3v5h5" />
+        </svg>
+      </button>
+    </div>
+
+    <!-- Subtle Jam Warning Pill -->
+    <div class="slot-warn-pill hidden" id="jam-warning">车位即将占满！可使用下方道具</div>
+
+    <!-- Bottom Indigo Footer + 4 Round Glossy Blue Illustrated Tool Buttons (Exact Match to Video!) -->
+    <footer class="bottom-bar-wrap">
+      <div class="purple-footer-strip">
+        <span class="ver-tag" id="hud-art-label">v2.0</span>
+      </div>
+
+      <div class="round-tools-row">
+        <!-- 1. 消除 (Broom) -->
+        <button class="round-tool-btn" id="pw-clear">
+          <div class="round-tool-circle">
+            <svg viewBox="0 0 48 48" width="38" height="38">
+              <path d="M29 8l11 11-4 4-11-11z" fill="#a86228" stroke="#3b2009" stroke-width="2" stroke-linejoin="round"/>
+              <path d="M33 6l9 9-5 5-9-9z" fill="#c97a36" stroke="#3b2009" stroke-width="2" stroke-linejoin="round"/>
+              <path d="M24 16L10 28c-2 2-1 6 2 8l8 6c3 2 7 1 9-2l8-14z" fill="#ffc933" stroke="#3b2009" stroke-width="2.2" stroke-linejoin="round"/>
+              <path d="M13 31l6-5M17 35l6-5M22 38l5-5" stroke="#d48806" stroke-width="2" stroke-linecap="round"/>
+              <rect x="22" y="16" width="13" height="4" rx="2" transform="rotate(42 22 16)" fill="#ff5252" stroke="#3b2009" stroke-width="1.6"/>
+            </svg>
+            <span class="tool-plus-badge" id="pw-clear-count">2</span>
+          </div>
+          <span class="round-tool-label">消除</span>
         </button>
-        <div class="stage-capsule" id="btn-stage-capsule">
-          <span class="stage-badge" id="hud-level">第 1 关</span>
-          <span class="stage-title" id="hud-art-name">甜心爱心</span>
-        </div>
-      </div>
 
-      <div class="hud-progress-pill" title="图案消除进度">
-        <div class="hud-progress-bar">
-          <div class="hud-progress-fill" id="hud-progress-fill"></div>
-        </div>
-        <span class="hud-progress-pct" id="hud-progress-pct">0%</span>
-      </div>
-
-      <div class="hud-group">
-        <button class="toy-icon-btn" id="btn-sound" title="音效开关" aria-label="音效开关">
-          <svg id="icon-sound-on" viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round">
-            <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5" fill="currentColor" fill-opacity="0.22" />
-            <path d="M15.5 8.5a5 5 0 0 1 0 7" />
-            <path d="M18.8 5.8a9 9 0 0 1 0 12.4" />
-          </svg>
-          <svg id="icon-sound-off" class="hidden" viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round">
-            <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5" />
-            <line x1="22" y1="9" x2="16" y2="15" />
-            <line x1="16" y1="9" x2="22" y2="15" />
-          </svg>
+        <!-- 2. 刷新 (Two Mini Cars + Refresh Arrows) -->
+        <button class="round-tool-btn" id="pw-refresh">
+          <div class="round-tool-circle">
+            <svg viewBox="0 0 48 48" width="38" height="38">
+              <path d="M13 16a13 13 0 0 1 21-3" fill="none" stroke="#ffffff" stroke-width="3" stroke-linecap="round"/>
+              <polygon points="35,9 37,16 30,15" fill="#ffffff"/>
+              <path d="M35 33a13 13 0 0 1-21 3" fill="none" stroke="#ffffff" stroke-width="3" stroke-linecap="round"/>
+              <polygon points="13,40 11,33 18,34" fill="#ffffff"/>
+              <g transform="translate(17 24) rotate(-25)">
+                <rect x="-8" y="-5" width="16" height="10" rx="3.5" fill="#ff4749" stroke="#221518" stroke-width="1.8"/>
+                <rect x="-3" y="-3.5" width="7" height="7" rx="1.5" fill="#233042"/>
+              </g>
+              <g transform="translate(30 25) rotate(-25)">
+                <rect x="-8" y="-5" width="16" height="10" rx="3.5" fill="#ffd43b" stroke="#221518" stroke-width="1.8"/>
+                <rect x="-3" y="-3.5" width="7" height="7" rx="1.5" fill="#233042"/>
+              </g>
+            </svg>
+            <span class="tool-plus-badge" id="pw-refresh-count">2</span>
+          </div>
+          <span class="round-tool-label">刷新</span>
         </button>
-        <button class="toy-icon-btn" id="btn-restart" title="重玩本关" aria-label="重玩本关">
-          <svg viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round">
-            <path d="M3 12a9 9 0 1 0 3-6.7L3 8" />
-            <path d="M3 3v5h5" />
-          </svg>
+
+        <!-- 3. 移出 (Red Target Reticle + White Gloved Hand) -->
+        <button class="round-tool-btn" id="pw-moveout">
+          <div class="round-tool-circle">
+            <svg viewBox="0 0 48 48" width="38" height="38">
+              <circle cx="20" cy="19" r="10" fill="none" stroke="#ff4245" stroke-width="3"/>
+              <circle cx="20" cy="19" r="4.5" fill="none" stroke="#ff4245" stroke-width="2.4"/>
+              <path d="M20 6v5M20 27v5M7 19h5M28 19h5" stroke="#ff4245" stroke-width="2.5" stroke-linecap="round"/>
+              <path d="M23 20l4 15 4-3 5 5 3-3-5-5 3-4z" fill="#ffffff" stroke="#232b38" stroke-width="2" stroke-linejoin="round"/>
+            </svg>
+            <span class="tool-plus-badge" id="pw-moveout-count">2</span>
+          </div>
+          <span class="round-tool-label">移出</span>
+        </button>
+
+        <!-- 4. 升级 (Cute Yellow Block-Man + Red Up Arrows) -->
+        <button class="round-tool-btn" id="pw-upgrade">
+          <div class="round-tool-circle">
+            <svg viewBox="0 0 48 48" width="38" height="38">
+              <path d="M10 32v-8h-3l5-6 5 6h-3v8z" fill="#ff4749" stroke="#2b1416" stroke-width="1.6" stroke-linejoin="round"/>
+              <path d="M36 27v-8h-3l5-6 5 6h-3v8z" fill="#ff4749" stroke="#2b1416" stroke-width="1.6" stroke-linejoin="round"/>
+              <rect x="19" y="31" width="4" height="7" rx="1.5" fill="#d99b06" stroke="#2b1e04" stroke-width="1.8"/>
+              <rect x="25" y="31" width="4" height="7" rx="1.5" fill="#d99b06" stroke="#2b1e04" stroke-width="1.8"/>
+              <rect x="16" y="13" width="16" height="15" rx="4" fill="#ffe042" stroke="#2b1e04" stroke-width="2"/>
+              <rect x="18" y="26" width="12" height="7" rx="2.5" fill="#f5c010" stroke="#2b1e04" stroke-width="1.8"/>
+              <circle cx="21" cy="19" r="1.4" fill="#2b1e04"/>
+              <circle cx="27" cy="19" r="1.4" fill="#2b1e04"/>
+              <path d="M22 22q2 2 4 0" fill="none" stroke="#2b1e04" stroke-width="1.6" stroke-linecap="round"/>
+            </svg>
+            <span class="tool-plus-badge" id="pw-upgrade-count">2</span>
+          </div>
+          <span class="round-tool-label">升级</span>
         </button>
       </div>
-    </header>
-
-    <!-- Main Unified 2.5D Game World Canvas -->
-    <section class="world-stage" id="world-stage">
-      <canvas id="game-canvas"></canvas>
-
-      <!-- Floating Combo & Mode Banners -->
-      <div class="combo-pill hidden" id="combo-pill">连消 ×5</div>
-      <div class="mode-banner hidden" id="mode-banner">
-        <span>点击任意车辆直接空降进站</span>
-        <button class="mode-cancel-btn" id="btn-cancel-airlift">取消</button>
-      </div>
-      <div class="jam-warning hidden" id="jam-warning">站台车位即将占满！</div>
-    </section>
-
-    <!-- Bottom Tactile 3D Power-up Dock with Custom Vector Game Icons -->
-    <footer class="tool-dock">
-      <button class="tool-btn tool-blue" id="pw-bay">
-        <span class="tool-badge" id="pw-bay-count">2</span>
-        <span class="tool-svg-icon" aria-hidden="true">
-          <svg viewBox="0 0 24 24" width="20" height="20" fill="none">
-            <rect x="3" y="4" width="18" height="16" rx="5" fill="rgba(255,255,255,0.22)" stroke="#fff" stroke-width="2.2"/>
-            <path d="M12 8v8M8 12h8" stroke="#fff" stroke-width="2.8" stroke-linecap="round"/>
-          </svg>
-        </span>
-        <span class="tool-label">扩车位</span>
-      </button>
-      <button class="tool-btn tool-orange" id="pw-airlift">
-        <span class="tool-badge" id="pw-airlift-count">2</span>
-        <span class="tool-svg-icon" aria-hidden="true">
-          <svg viewBox="0 0 24 24" width="20" height="20" fill="none">
-            <path d="M7 14v-3a5 5 0 0 1 10 0v3" stroke="#fff" stroke-width="2.5" stroke-linecap="round"/>
-            <rect x="5" y="14" width="4" height="5" rx="1.5" fill="#fff"/>
-            <rect x="15" y="14" width="4" height="5" rx="1.5" fill="#fff"/>
-            <path d="M9 4l3-2 3 2" stroke="#ffe885" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
-          </svg>
-        </span>
-        <span class="tool-label">直升挪车</span>
-      </button>
-      <button class="tool-btn tool-green" id="pw-summon">
-        <span class="tool-badge" id="pw-summon-count">2</span>
-        <span class="tool-svg-icon" aria-hidden="true">
-          <svg viewBox="0 0 24 24" width="20" height="20" fill="none">
-            <circle cx="9" cy="8" r="3.2" fill="#fff"/>
-            <path d="M3.8 18.5c0-2.9 2.3-4.8 5.2-4.8s5.2 1.9 5.2 4.8" stroke="#fff" stroke-width="2.4" stroke-linecap="round"/>
-            <path d="M17 7v6m0-6l-2.5 2.5M17 7l2.5 2.5" stroke="#ffe885" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/>
-          </svg>
-        </span>
-        <span class="tool-label">乘客召集</span>
-      </button>
-      <button class="tool-btn tool-purple" id="pw-shuffle">
-        <span class="tool-badge" id="pw-shuffle-count">2</span>
-        <span class="tool-svg-icon" aria-hidden="true">
-          <svg viewBox="0 0 24 24" width="20" height="20" fill="none">
-            <path d="M4 8h4.5c2.5 0 4 8 7 8H20m0 0l-3-3m3 3l-3 3" stroke="#fff" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/>
-            <path d="M4 16h4.5c1.2 0 2.2-1.5 3.1-3.4M20 8h-4.5c-1.1 0-2 1.2-2.9 3" stroke="#ffe885" stroke-width="2.4" stroke-linecap="round"/>
-            <path d="M17 5l3 3-3 3" stroke="#ffe885" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/>
-          </svg>
-        </span>
-        <span class="tool-label">车场洗牌</span>
-      </button>
     </footer>
   </main>
 
-  <!-- Welcome / Start Modal -->
-  <div class="modal-mask" id="modal-start">
-    <div class="toy-dialog hero-dialog">
-      <div class="dialog-ribbon">爆款休闲益智</div>
-      <h1 class="game-logo-title">消除我最猛</h1>
-      <p class="game-logo-sub">滑动汽车接乘客 · 清空像素萌图案</p>
-
-      <div class="guide-cards">
-        <div class="guide-row">
-          <span class="guide-step">1</span>
-          <p>观察上方图案<strong>最前排小人</strong>的颜色，点击下方<strong>箭头前方无阻挡</strong>的同色车辆驶入站台。</p>
-        </div>
-        <div class="guide-row">
-          <span class="guide-step">2</span>
-          <p>前排同色小人会自动排队跑上车，一层层<strong>消除完整幅像素图案</strong>即可过关！</p>
-        </div>
-        <div class="guide-row">
-          <span class="guide-step">3</span>
-          <p>注意站台共有 5 个车位（可扩至 7 个），别被无关颜色车辆占满哦！</p>
-        </div>
-      </div>
-
-      <button class="chunky-btn chunky-green" id="btn-start-game">开始闯关</button>
-    </div>
-  </div>
-
   <!-- Victory / Defeat Result Modal -->
   <div class="modal-mask hidden" id="modal-result">
-    <div class="toy-dialog">
-      <div class="result-art-frame" id="result-art-wrap">
+    <div class="cute-dialog">
+      <div class="result-thumb-box">
         <canvas id="result-art-canvas" width="112" height="112"></canvas>
       </div>
-      <h2 class="dialog-title" id="result-title">图案消除成功！</h2>
-      <div class="result-stars" id="result-stars">
-        <span class="r-star">★</span>
-        <span class="r-star">★</span>
-        <span class="r-star">★</span>
+      <h2 class="dialog-title" id="result-title">完美通关！</h2>
+      <div class="stars-strip" id="result-stars">
+        <span class="star-i">★</span>
+        <span class="star-i">★</span>
+        <span class="star-i">★</span>
       </div>
-      <p class="dialog-desc" id="result-desc">已清空全部像素小人乘客！</p>
+      <p class="dialog-desc" id="result-desc">成功消除整幅萌宠图案！</p>
 
-      <div class="stats-strip">
-        <div class="stat-pill">
-          <span>接送乘客</span>
+      <div class="stats-grid">
+        <div class="stat-card">
+          <span>消除方块</span>
           <strong id="stat-cleared">0</strong>
         </div>
-        <div class="stat-pill">
+        <div class="stat-card">
           <span>最高连消</span>
           <strong id="stat-combo">×0</strong>
         </div>
-        <div class="stat-pill">
-          <span>通关用时</span>
+        <div class="stat-card">
+          <span>用时</span>
           <strong id="stat-time">0s</strong>
         </div>
       </div>
 
-      <div class="dialog-btn-row" id="result-actions">
-        <button class="chunky-btn chunky-slate" id="btn-result-retry">重玩本关</button>
-        <button class="chunky-btn chunky-gold hidden" id="btn-result-revive">✨ 紧急疏通</button>
-        <button class="chunky-btn chunky-green" id="btn-result-next">下一关</button>
+      <div class="dialog-actions">
+        <button class="pill-btn pill-gray" id="btn-result-retry">重玩本关</button>
+        <button class="pill-btn pill-gold hidden" id="btn-result-revive">✨ 移出疏通</button>
+        <button class="pill-btn pill-green" id="btn-result-next">下一关</button>
       </div>
     </div>
   </div>
 
-  <!-- Level Select Drawer Modal -->
+  <!-- Pause & 16-Level Gallery Modal -->
   <div class="modal-mask hidden" id="modal-levels">
-    <div class="toy-dialog levels-dialog">
-      <div class="dialog-top-bar">
-        <h2>选择图案关卡</h2>
-        <button class="round-close-btn" id="btn-close-levels" aria-label="关闭">✕</button>
+    <div class="cute-dialog gallery-dialog">
+      <div class="dialog-head">
+        <h2>选择像素萌图关卡</h2>
+        <button class="close-x-btn" id="btn-close-levels" aria-label="关闭">✕</button>
       </div>
-      <p class="levels-caption">共 15 幅像素萌图 · 解锁地下车库、迷雾盲盒车与冰封车挑战</p>
-      <div class="levels-scroll" id="levels-grid"></div>
+      <p class="gallery-sub">共 16 幅 28×28 精细插画 · 仅最上排车辆可出战</p>
+      <div class="gallery-grid" id="levels-grid"></div>
     </div>
   </div>
 
-  <!-- Crisp Floating Toast -->
-  <div class="toy-toast hidden" id="toast"></div>
+  <!-- Toast -->
+  <div class="cute-toast hidden" id="toast"></div>
 
-  <script type="module" src="game.js?v=4"></script>
+  <script type="module" src="game.js?v=5"></script>
 </body>
 </html>

@@ -1,22 +1,20 @@
-import { sound } from "./audio.js?v=4";
+import { sound } from "./audio.js?v=5";
 import {
   PALETTE,
   LEVEL_CONFIGS,
   buildLevel,
-  getVehicleCells,
-  getExitRayCells
-} from "./levels.js?v=4";
-import { GameRenderer } from "./renderer.js?v=4";
+  getExposedPixels
+} from "./levels.js?v=5";
+import { GameRenderer } from "./renderer.js?v=5";
 
-const STORAGE_KEY = "xiaochu_bus_pattern_v2";
-const BAY_PARK_ANGLE = -0.46 - Math.PI / 2;
+const STORAGE_KEY = "xiaochu_pixel_cars_v5";
 
 function loadProgress() {
   try {
     const raw = localStorage.getItem(STORAGE_KEY);
     if (raw) return JSON.parse(raw);
   } catch {}
-  return { unlocked: 1, stars: {} };
+  return { current: 1, stars: {} };
 }
 
 function saveProgress(p) {
@@ -25,12 +23,6 @@ function saveProgress(p) {
   } catch {}
 }
 
-function lerpAngle(a, b, t) {
-  let diff = ((b - a + Math.PI * 3) % (Math.PI * 2)) - Math.PI;
-  return a + diff * Math.min(1, t);
-}
-
-// Render crisp mini pixel-art thumbnail onto a small canvas
 function renderArtThumbnail(canvas, artLines) {
   const ctx = canvas.getContext("2d");
   const rows = artLines.length;
@@ -39,51 +31,49 @@ function renderArtThumbnail(canvas, artLines) {
   const h = canvas.height;
   ctx.clearRect(0, 0, w, h);
 
-  const cell = Math.floor(Math.min((w - 6) / cols, (h - 6) / rows));
-  const ox = Math.floor((w - cell * cols) / 2);
-  const oy = Math.floor((h - cell * rows) / 2);
+  const cell = Math.min((w - 4) / cols, (h - 4) / rows);
+  const ox = (w - cell * cols) / 2;
+  const oy = (h - cell * rows) / 2;
 
   for (let r = 0; r < rows; r++) {
-    const line = artLines[r].trim();
+    const line = artLines[r];
     for (let c = 0; c < cols; c++) {
-      const ch = line[c];
-      const theme = PALETTE[ch] || PALETTE.W;
+      const theme = PALETTE[line[c]] || PALETTE.W;
       ctx.fillStyle = theme.body;
-      ctx.beginPath();
-      ctx.roundRect(ox + c * cell, oy + r * cell, cell - 0.6, cell - 0.6, Math.max(1, cell * 0.22));
-      ctx.fill();
+      ctx.fillRect(
+        Math.floor(ox + c * cell),
+        Math.floor(oy + r * cell),
+        Math.ceil(cell),
+        Math.ceil(cell)
+      );
     }
   }
 }
 
-class EliminatePatternGame {
+class PixelCarPuzzleGame {
   constructor() {
     this.progress = loadProgress();
     this.canvas = document.getElementById("game-canvas");
     this.renderer = new GameRenderer(this.canvas);
 
-    // HUD & Overlay DOM elements
     this.elLevel = document.getElementById("hud-level");
-    this.elArtName = document.getElementById("hud-art-name");
-    this.elProgressFill = document.getElementById("hud-progress-fill");
-    this.elProgressPct = document.getElementById("hud-progress-pct");
-    this.elComboPill = document.getElementById("combo-pill");
-    this.elModeBanner = document.getElementById("mode-banner");
-    this.elJamWarning = document.getElementById("jam-warning");
+    this.elArtLabel = document.getElementById("hud-art-label");
+    this.elJamWarn = document.getElementById("jam-warning");
     this.elToast = document.getElementById("toast");
 
-    // Modals
-    this.modalStart = document.getElementById("modal-start");
     this.modalResult = document.getElementById("modal-result");
     this.modalLevels = document.getElementById("modal-levels");
 
-    this.currentLevelNum = Math.min(this.progress.unlocked, LEVEL_CONFIGS.length);
+    this.currentLevelNum = Math.min(
+      Math.max(1, this.progress.current || 1),
+      LEVEL_CONFIGS.length
+    );
     this.state = null;
     this.lastTs = 0;
     this.toastTimer = null;
 
     this.bindEvents();
-    this.loadLevel(this.currentLevelNum, true);
+    this.loadLevel(this.currentLevelNum);
 
     window.addEventListener("resize", () => {
       this.renderer.resize(this.state);
@@ -93,9 +83,6 @@ class EliminatePatternGame {
   }
 
   bindEvents() {
-    // Canvas direct tap & swipe interaction
-    let dragStart = null;
-
     this.canvas.addEventListener("pointerdown", (ev) => {
       sound.init();
       if (!this.state || this.state.status !== "playing") return;
@@ -104,48 +91,23 @@ class EliminatePatternGame {
       const px = ev.clientX - rect.left;
       const py = ev.clientY - rect.top;
       const hit = this.renderer.hitTest(px, py, this.state);
+      if (!hit) return;
 
-      if (!hit) {
-        dragStart = null;
+      if (hit.type === "locked_slot") {
+        this.unlockExtraSlot();
         return;
       }
 
-      if (hit.type === "locked_bay") {
-        this.useExtraBay();
-        return;
-      }
-
-      if (hit.type === "vehicle") {
-        dragStart = { px, py, vehicle: hit.vehicle, triggered: true };
-        this.tryDeployVehicle(hit.vehicle);
+      if (hit.type === "lane_car") {
+        this.handleLaneCarTap(hit.laneIndex, hit.rowIndex);
       }
     });
 
-    this.canvas.addEventListener("pointermove", (ev) => {
-      if (!dragStart || dragStart.triggered) return;
-      const rect = this.canvas.getBoundingClientRect();
-      const dx = ev.clientX - rect.left - dragStart.px;
-      const dy = ev.clientY - rect.top - dragStart.py;
-      if (Math.hypot(dx, dy) > 10) {
-        dragStart.triggered = true;
-        this.tryDeployVehicle(dragStart.vehicle);
-      }
-    });
-
-    window.addEventListener("pointerup", () => {
-      dragStart = null;
-    });
-
-    // Top HUD buttons
-    document.getElementById("btn-start-game").addEventListener("click", () => {
+    document.getElementById("btn-levels").addEventListener("click", () => {
       sound.init();
-      sound.playPowerup();
-      this.modalStart.classList.add("hidden");
-      this.state.status = "playing";
+      this.openLevelsModal();
     });
 
-    document.getElementById("btn-levels").addEventListener("click", () => this.openLevelsModal());
-    document.getElementById("btn-stage-capsule").addEventListener("click", () => this.openLevelsModal());
     document.getElementById("btn-close-levels").addEventListener("click", () => {
       this.modalLevels.classList.add("hidden");
     });
@@ -154,29 +116,25 @@ class EliminatePatternGame {
       const muted = sound.toggleMute();
       document.getElementById("icon-sound-on").classList.toggle("hidden", muted);
       document.getElementById("icon-sound-off").classList.toggle("hidden", !muted);
-      this.showToast(muted ? "音效已关闭" : "音效已开启");
+      this.showToast(muted ? "已静音" : "音乐与音效已开启");
     });
 
     document.getElementById("btn-restart").addEventListener("click", () => {
-      sound.playCarMove();
-      this.loadLevel(this.currentLevelNum, false);
+      sound.init();
+      sound.playCarDeploy();
+      this.loadLevel(this.currentLevelNum);
     });
 
-    document.getElementById("btn-cancel-airlift").addEventListener("click", () => {
-      this.state.airliftMode = false;
-      this.updateToolButtons();
-    });
+    // 4 Bottom Round Tools
+    document.getElementById("pw-clear").addEventListener("click", () => this.useToolClear());
+    document.getElementById("pw-refresh").addEventListener("click", () => this.useToolRefresh());
+    document.getElementById("pw-moveout").addEventListener("click", () => this.useToolMoveOut());
+    document.getElementById("pw-upgrade").addEventListener("click", () => this.useToolUpgrade());
 
-    // Power-up Dock
-    document.getElementById("pw-bay").addEventListener("click", () => this.useExtraBay());
-    document.getElementById("pw-airlift").addEventListener("click", () => this.toggleAirlift());
-    document.getElementById("pw-summon").addEventListener("click", () => this.useSummon());
-    document.getElementById("pw-shuffle").addEventListener("click", () => this.useShuffle());
-
-    // Result Modal buttons
+    // Result Modal Buttons
     document.getElementById("btn-result-retry").addEventListener("click", () => {
       this.modalResult.classList.add("hidden");
-      this.loadLevel(this.currentLevelNum, false);
+      this.loadLevel(this.currentLevelNum);
     });
 
     document.getElementById("btn-result-revive").addEventListener("click", () => {
@@ -187,69 +145,67 @@ class EliminatePatternGame {
     document.getElementById("btn-result-next").addEventListener("click", () => {
       this.modalResult.classList.add("hidden");
       const next = this.currentLevelNum < LEVEL_CONFIGS.length ? this.currentLevelNum + 1 : 1;
-      this.loadLevel(next, false);
+      this.loadLevel(next);
     });
   }
 
-  loadLevel(levelNum, waitStart = false) {
+  loadLevel(levelNum) {
     this.currentLevelNum = levelNum;
+    this.progress.current = levelNum;
+    saveProgress(this.progress);
+
     const built = buildLevel(levelNum);
 
     this.state = {
       levelNum,
       config: built.config,
-      artGrid: built.artGrid,
-      artRows: built.artRows,
-      artCols: built.artCols,
-      columns: built.columns,
-      colSlides: Array(built.artCols).fill(0),
-      totalPassengers: built.totalPassengers,
-      remainingPassengers: built.totalPassengers,
-      clearedPassengers: 0,
-      lotRows: built.lotRows,
-      lotCols: built.lotCols,
-      vehicles: built.vehicles.map((v) => ({
-        ...v,
-        bumpTimer: 0,
-        shakeTimer: 0,
-        spawnAnim: 0
-      })),
-      garages: built.garages,
-      unlockedBays: 5,
-      maxBays: 7,
-      bays: Array(7).fill(null),
-      drivingVehicles: [],
+      rows: built.rows,
+      cols: built.cols,
+      board: built.board,
+      totalBlocks: built.totalBlocks,
+      remainingBlocks: built.totalBlocks,
+      clearedBlocks: 0,
+      lanes: built.lanes.map((lane) =>
+        lane.map((car) => ({
+          ...car,
+          nudgeTimer: 0
+        }))
+      ),
+      laneSlides: [0, 0, 0, 0],
+      unlockedSlots: 5,
+      maxSlots: 6,
+      dock: Array(6).fill(null),
+      slotFlash: Array(6).fill(0),
+      vipCars: [],
+      leapingCars: [],
       runners: [],
+      thumbsUps: [],
       particles: [],
-      floatingTexts: [],
-      powerups: {
-        bay: 2,
-        airlift: 2,
-        summon: 2,
-        shuffle: 2
+      tools: {
+        clear: 2,
+        refresh: 2,
+        moveout: 2,
+        upgrade: 2
       },
-      airliftMode: false,
       reviveUsed: false,
-      boardCooldown: 0,
-      scanOffset: 0,
+      collectCooldown: 0,
+      stickerTimer: 1.8,
+      catCheerTimer: 0,
       combo: 0,
       maxCombo: 0,
       comboTimer: 0,
       jamTimer: 0,
       elapsed: 0,
       time: 0,
-      shake: 0,
-      status: waitStart ? "ready" : "playing"
+      status: "playing"
     };
 
-    this.elLevel.textContent = `第 ${built.config.id} 关`;
-    this.elArtName.textContent = built.config.name;
-    this.elComboPill.classList.add("hidden");
-    this.elJamWarning.classList.add("hidden");
+    this.elLevel.textContent = `第${built.config.id}关`;
+    this.elArtLabel.textContent = "v2.0";
+    this.elJamWarn.classList.add("hidden");
 
     this.renderer.computeLayout(this.state);
-    this.updateHUD();
-    this.updateToolButtons();
+    this.updateToolUI();
   }
 
   showToast(msg) {
@@ -258,497 +214,393 @@ class EliminatePatternGame {
     clearTimeout(this.toastTimer);
     this.toastTimer = setTimeout(() => {
       this.elToast.classList.add("hidden");
-    }, 1800);
+    }, 1700);
   }
 
-  // Check if grid cell (r, c) is occupied by any parked vehicle or active garage
-  getCellOccupant(r, c, ignoreVehId = null) {
-    for (const g of this.state.garages) {
-      if (g.queue.length > 0 && g.r === r && g.c === c) {
-        return { type: "garage", target: g };
-      }
-    }
-    for (const v of this.state.vehicles) {
-      if (v.id === ignoreVehId) continue;
-      const cells = getVehicleCells(v.r, v.c, v.len, v.dir);
-      if (cells.some((bc) => bc.r === r && bc.c === c)) {
-        return { type: "vehicle", target: v };
-      }
-    }
-    return null;
-  }
-
-  findBlocker(v) {
-    const ray = getExitRayCells(v.r, v.c, v.len, v.dir, this.state.lotRows, this.state.lotCols);
-    for (const rc of ray) {
-      const occ = this.getCellOccupant(rc.r, rc.c, v.id);
-      if (occ) return { ...occ, cell: rc };
-    }
-    return null;
-  }
-
-  tryDeployVehicle(v) {
+  // Strictly Top-Row-First Car Deployment ("只能最上面的先出")!
+  handleLaneCarTap(laneIndex, rowIndex) {
     const st = this.state;
-    if (!st.vehicles.includes(v)) return;
+    const lane = st.lanes[laneIndex];
+    if (!lane || lane.length === 0) return;
 
-    // Find first free unlocked station bay
-    let freeBay = -1;
-    for (let i = 0; i < st.unlockedBays; i++) {
-      if (st.bays[i] === null) {
-        freeBay = i;
+    if (rowIndex > 0) {
+      sound.playBlocked();
+      if (lane[rowIndex]) lane[rowIndex].nudgeTimer = 0.25;
+      this.showToast("只能先移出每一列最上方的车辆哦！");
+      return;
+    }
+
+    // Find leftmost empty unlocked slot
+    let slotIdx = -1;
+    for (let i = 0; i < st.unlockedSlots; i++) {
+      if (st.dock[i] === null) {
+        slotIdx = i;
         break;
       }
     }
 
-    if (freeBay === -1) {
+    if (slotIdx === -1) {
       sound.playBlocked();
-      v.shakeTimer = 0.24;
       this.showToast(
-        st.unlockedBays < st.maxBays
-          ? "站台已满！可点击「扩车位」或锁位解锁"
-          : "站台车位已满！请等待乘客上车"
+        st.unlockedSlots < 6
+          ? "车位已满！可点击右侧「解锁」或下方「移出/升级」"
+          : "车位已满！可使用下方「移出」或「消除」疏通"
       );
       return;
     }
 
-    // Helicopter Airlift bypasses blockers & ice!
-    if (st.airliftMode) {
-      st.powerups.airlift--;
-      st.airliftMode = false;
-      v.frozen = 0;
-      v.mystery = false;
-      this.updateToolButtons();
-      this.launchVehicleToBay(v, freeBay, true);
-      return;
-    }
-
-    // Frozen check
-    if (v.frozen > 0) {
-      sound.playBlocked();
-      v.shakeTimer = 0.26;
-      this.showToast(`❄️ 车辆冰封中！再驶出 ${v.frozen} 辆其他车即可破冰`);
-      return;
-    }
-
-    // Blocker check along exit direction
-    const blocker = this.findBlocker(v);
-    if (blocker) {
-      sound.playBlocked();
-      v.bumpTimer = 0.24;
-      if (blocker.type === "vehicle") {
-        blocker.target.shakeTimer = 0.26;
-      }
-      // Spawn subtle bump spark at contact point
-      const L = this.renderer.layout;
-      const bx = L.gridLeft + (blocker.cell.c + 0.5) * L.cellPx;
-      const by = L.gridTop + (blocker.cell.r + 0.5) * L.cellPx;
-      this.spawnBurst(bx, by, "#ffffff", 6);
-      return;
-    }
-
-    this.launchVehicleToBay(v, freeBay, false);
-  }
-
-  launchVehicleToBay(v, bayIndex, isAirlift = false) {
-    const st = this.state;
-    const pose = this.renderer.getVehicleWorldPose(v);
-    const vacatedCells = getVehicleCells(v.r, v.c, v.len, v.dir);
-
-    // Remove vehicle from parking lot immediately so rapid tapping works seamlessly
-    const idx = st.vehicles.indexOf(v);
-    if (idx !== -1) st.vehicles.splice(idx, 1);
-
-    v.mystery = false;
+    const car = lane.shift();
+    // Smoothly slide remaining cars in this column UP from +1 row offset to 0!
+    st.laneSlides[laneIndex] = 1.0;
     st.jamTimer = 0;
 
-    // Reserve station bay
-    st.bays[bayIndex] = {
-      id: v.id,
-      color: v.color,
-      seats: v.seats,
-      maxSeats: v.maxSeats,
-      len: v.len,
+    // Reserve target dock slot immediately so rapid multi-tapping works smoothly!
+    st.dock[slotIdx] = {
+      id: car.id,
+      color: car.color,
+      seats: car.seats,
+      maxSeats: car.maxSeats,
       arrived: false,
       incoming: 0,
       bounce: 0
     };
 
-    // Reveal adjacent Mystery (?) vehicles
-    let revealed = false;
-    for (const other of st.vehicles) {
-      if (!other.mystery) continue;
-      const oCells = getVehicleCells(other.r, other.c, other.len, other.dir);
-      const isAdj = oCells.some((oc) =>
-        vacatedCells.some((vc) => Math.abs(oc.r - vc.r) + Math.abs(oc.c - vc.c) === 1)
-      );
-      if (isAdj) {
-        other.mystery = false;
-        revealed = true;
-        const op = this.renderer.getVehicleWorldPose(other);
-        this.spawnBurst(op.x, op.y, PALETTE[other.color].roof, 10);
-      }
-    }
-    if (revealed) sound.playReveal();
+    const L = this.renderer.layout;
+    const sx = L.laneXs[laneIndex];
+    const sy = L.row0CenterY;
+    const targetSlot = L.slots[slotIdx];
+    const tx = targetSlot.x;
+    const ty = targetSlot.y;
+    const dx = tx - sx;
 
-    // Thaw Frozen vehicles by 1
-    let shattered = false;
-    for (const other of st.vehicles) {
-      if (other.frozen > 0) {
-        other.frozen--;
-        if (other.frozen === 0) {
-          shattered = true;
-          const op = this.renderer.getVehicleWorldPose(other);
-          this.spawnBurst(op.x, op.y, "#9beeff", 12);
-        }
-      }
-    }
-    if (shattered) sound.playIceShatter();
-
-    // Roll out queued vehicles from Underground Garages if spawn cell is free
-    this.pumpGarages();
-
-    // Create driving animation along perimeter road (or direct flight if airlift)
-    const bay = this.renderer.layout.bays[bayIndex];
-    const waypoints = isAirlift
-      ? [
-          { x: pose.x, y: pose.y },
-          { x: bay.x, y: bay.y }
-        ]
-      : this.renderer.buildDrivePath(v, bayIndex);
-
-    st.drivingVehicles.push({
-      mode: "to_bay",
-      bayIndex,
-      color: v.color,
-      len: v.len,
-      mystery: false,
-      frozen: 0,
-      x: pose.x,
-      y: pose.y,
-      angle: pose.angle,
-      widthPx: pose.widthPx,
-      lengthPx: pose.lengthPx,
-      targetWidthPx: bay.w * 0.86,
-      targetLengthPx: bay.l * 0.9,
-      waypoints,
-      wpIndex: 1,
-      speed: isAirlift ? 1320 : 1080
+    st.leapingCars.push({
+      slotIdx,
+      color: car.color,
+      seats: car.seats,
+      sx,
+      sy,
+      cx: (sx + tx) / 2,
+      cy: Math.min(sy, ty) - 34,
+      tx,
+      ty,
+      sw: L.carW,
+      sh: L.carH,
+      tw: targetSlot.w * 0.9,
+      th: targetSlot.h * 0.94,
+      maxTilt: Math.max(-0.42, Math.min(0.42, dx * 0.0028)),
+      t: 0,
+      duration: 0.24
     });
 
-    sound.playCarMove();
-    if (isAirlift) sound.playPowerup();
+    sound.playCarDeploy();
+    this.updateToolUI();
   }
 
-  pumpGarages() {
+  unlockExtraSlot() {
     const st = this.state;
-    for (const g of st.garages) {
-      if (g.queue.length > 0 && !this.getCellOccupant(g.spawnR, g.spawnC)) {
-        const next = g.queue.shift();
-        st.vehicles.push({
-          ...next,
-          r: g.spawnR,
-          c: g.spawnC,
-          bumpTimer: 0,
-          shakeTimer: 0,
-          spawnAnim: 1
-        });
-      }
+    if (st.unlockedSlots >= 6) return;
+    if (st.tools.upgrade > 0) {
+      st.tools.upgrade--;
     }
-  }
-
-  spawnBurst(x, y, color, count = 8) {
-    for (let i = 0; i < count; i++) {
-      const ang = (Math.PI * 2 * i) / count + Math.random() * 0.5;
-      const spd = 45 + Math.random() * 95;
-      this.state.particles.push({
-        x,
-        y,
-        vx: Math.cos(ang) * spd,
-        vy: Math.sin(ang) * spd - 18,
-        r: 2.2 + Math.random() * 2.4,
-        color,
-        life: 0.32 + Math.random() * 0.18,
-        maxLife: 0.5
-      });
-    }
-  }
-
-  // Power-up 1: Unlock Extra Station Bay (up to 7)
-  useExtraBay() {
-    const st = this.state;
-    if (st.status !== "playing") return;
-    if (st.unlockedBays >= st.maxBays) {
-      this.showToast("全部 7 个站台车位均已解锁！");
-      return;
-    }
-    if (st.powerups.bay <= 0) {
-      this.showToast("本关「扩车位」次数已用完");
-      return;
-    }
-    const bayIdx = st.unlockedBays;
-    st.powerups.bay--;
-    st.unlockedBays++;
+    st.unlockedSlots = 6;
+    st.slotFlash[5] = 1;
     st.jamTimer = 0;
-
-    const bay = this.renderer.layout.bays[bayIdx];
-    this.spawnBurst(bay.x, bay.y, "#ffe059", 14);
-    sound.playPowerup();
-    this.updateToolButtons();
-    this.showToast(`🅿️ 已解锁第 ${st.unlockedBays} 个站台车位！`);
+    const sl = this.renderer.layout.slots[5];
+    this.spawnConfetti(sl.x, sl.y, "#ffe042", 14);
+    sound.playTool();
+    this.updateToolUI();
+    this.showToast("✨ 已成功解锁第 6 个停车位！");
   }
 
-  // Power-up 2: Helicopter Airlift any vehicle
-  toggleAirlift() {
+  // Tool 1: 消除 (Broom) — Sweeps up to 24 pixels matching parked or frontier colors, keeping car capacities 100% synced!
+  useToolClear() {
     const st = this.state;
     if (st.status !== "playing") return;
-    if (st.powerups.airlift <= 0) {
-      this.showToast("本关「直升挪车」次数已用完");
-      return;
-    }
-    st.airliftMode = !st.airliftMode;
-    sound.playPowerup();
-    this.updateToolButtons();
-  }
-
-  // Power-up 3: Summon matching passengers from anywhere in the pattern directly onto parked buses!
-  useSummon() {
-    const st = this.state;
-    if (st.status !== "playing") return;
-    if (st.powerups.summon <= 0) {
-      this.showToast("本关「乘客召集」次数已用完");
+    if (st.tools.clear <= 0) {
+      this.showToast("本关「消除」次数已用完");
       return;
     }
 
-    const activeBuses = st.bays
-      .map((b, idx) => ({ b, idx }))
-      .filter(({ b }) => b && b.arrived && b.seats - b.incoming > 0);
+    // Prefer feeding currently parked cars first so jammed slots clear immediately!
+    const activeCollectors = [
+      ...st.dock.filter((c) => c && c.arrived && c.seats - c.incoming > 0),
+      ...st.vipCars.filter((c) => c.seats - c.incoming > 0)
+    ];
 
-    if (activeBuses.length === 0) {
-      this.showToast("请先让车辆驶入站台，再召集同色乘客上车！");
-      return;
-    }
-
-    let summoned = 0;
-    const maxSummon = 16;
+    let swept = 0;
     const L = this.renderer.layout;
 
-    for (const { b, idx } of activeBuses) {
-      while (b.seats - b.incoming > 0 && summoned < maxSummon) {
-        // Search from bottom (front) to top across all columns for matching passenger
-        let foundCol = -1;
-        let foundRow = -1;
-        for (let dist = 0; dist < st.artRows + 4 && foundCol === -1; dist++) {
-          for (let c = 0; c < st.artCols; c++) {
-            const stack = st.columns[c];
-            const rIdx = stack.length - 1 - dist;
-            if (rIdx >= 0 && stack[rIdx].color === b.color) {
-              foundCol = c;
-              foundRow = rIdx;
-              break;
-            }
-          }
+    if (activeCollectors.length > 0) {
+      // Pull matching pixels from ANYWHERE on the board (bottom-up) straight into parked cars!
+      for (const colCar of activeCollectors) {
+        while (colCar.seats - colCar.incoming > 0 && swept < 25) {
+          const pos = this.findAnyPixelOfColor(colCar.color);
+          if (!pos) break;
+          this.launchRunnerToCollector(pos.r, pos.c, colCar);
+          swept++;
         }
-        if (foundCol === -1) break;
-
-        const stack = st.columns[foundCol];
-        const distFromFront = stack.length - 1 - foundRow;
-        const p = stack.splice(foundRow, 1)[0];
-        if (distFromFront === 0) {
-          st.colSlides[foundCol] = Math.min(2.5, (st.colSlides[foundCol] || 0) + 1);
-        }
-
-        const sx = L.artStartX + (foundCol + 0.5) * L.pCell;
-        const sy = Math.max(14, L.curbY - (distFromFront + 0.5) * (L.pCell * 0.94));
-        const bay = L.bays[idx];
-        const tx = bay.x - 4;
-        const ty = bay.y - bay.l * 0.25;
-
-        b.incoming++;
-        summoned++;
-        st.runners.push({
-          color: p.color,
-          bayIndex: idx,
-          sx,
-          sy,
-          cx: (sx + tx) / 2 + (Math.random() - 0.5) * 32,
-          cy: Math.min(sy, ty) - 24,
-          tx,
-          ty,
-          t: -summoned * 0.025,
-          duration: 0.28
-        });
+        if (swept >= 25) break;
+      }
+    } else {
+      // No parked cars waiting -> sweep exposed frontier blocks AND deduct exact capacity from tail queued cars!
+      const exposed = getExposedPixels(st.board);
+      for (const px of exposed.slice(0, 20)) {
+        if (!this.deductOneSeatFromQueuedColor(px.color)) continue;
+        const blk = st.board[px.r][px.c];
+        if (!blk) continue;
+        st.board[px.r][px.c] = null;
+        st.remainingBlocks--;
+        st.clearedBlocks++;
+        const x = L.boardLeft + (px.c + 0.5) * L.cell;
+        const y = L.boardTop + (px.r + 0.5) * L.cell;
+        this.spawnConfetti(x, y, PALETTE[px.color].roof, 5);
+        swept++;
       }
     }
 
-    if (summoned === 0) {
-      this.showToast("当前站台车辆暂无更多同色乘客可召集");
+    if (swept === 0) {
+      this.showToast("暂无可清扫的方块");
       return;
     }
 
-    st.powerups.summon--;
+    st.tools.clear--;
     st.jamTimer = 0;
-    sound.playPowerup();
-    this.updateToolButtons();
-    this.showToast(`📣 成功召集 ${summoned} 名同色乘客直奔站台！`);
+    st.catCheerTimer = 0.8;
+    sound.playTool();
+    this.updateToolUI();
+    this.showToast(`🧹 清扫消除了 ${swept} 个像素方块！`);
   }
 
-  // Power-up 4: Repaint & unfreeze lot vehicles prioritizing front-curb colors while preserving 100% seat balance
-  useShuffle() {
+  // Tool 2: 刷新 (Refresh) — Reorders the 4 car queues so frontier-exposed colors move right to Row 0!
+  useToolRefresh() {
     const st = this.state;
     if (st.status !== "playing") return;
-    if (st.powerups.shuffle <= 0) {
-      this.showToast("本关「车场洗牌」次数已用完");
-      return;
-    }
-    if (st.vehicles.length === 0) {
-      this.showToast("停车场已无车辆需要洗牌");
+    if (st.tools.refresh <= 0) {
+      this.showToast("本关「刷新」次数已用完");
       return;
     }
 
-    // Group remaining lot + garage vehicles by exact seat capacity so swapping colors NEVER breaks seat conservation!
-    const allRefs = [];
-    for (const v of st.vehicles) {
-      v.mystery = false;
-      v.frozen = 0;
-      v.spawnAnim = 0.6;
-      allRefs.push({ ref: v, unblocked: this.findBlocker(v) === null });
+    const allQueued = [];
+    for (const lane of st.lanes) {
+      while (lane.length) allQueued.push(lane.shift());
     }
-    for (const g of st.garages) {
-      for (const q of g.queue) {
-        allRefs.push({ ref: q, unblocked: false });
-      }
+    if (allQueued.length <= 1) {
+      this.showToast("待出车辆不足，无需刷新");
+      return;
     }
 
-    // Score colors currently exposed at the front curb
-    const frontPriority = {};
-    for (const col of st.columns) {
-      if (col.length >= 1) {
-        const c0 = col[col.length - 1].color;
-        frontPriority[c0] = (frontPriority[c0] || 0) + 10;
-      }
-      if (col.length >= 2) {
-        const c1 = col[col.length - 2].color;
-        frontPriority[c1] = (frontPriority[c1] || 0) + 3;
-      }
+    const exposed = getExposedPixels(st.board);
+    const expScore = {};
+    for (const px of exposed) {
+      expScore[px.color] = (expScore[px.color] || 0) + 10;
     }
 
-    // Within each identical-seat-count bucket, put high-priority front-curb colors onto unblocked vehicles!
-    const bySeats = new Map();
-    for (const item of allRefs) {
-      const s = item.ref.seats;
-      if (!bySeats.has(s)) bySeats.set(s, []);
-      bySeats.get(s).push(item);
-    }
+    allQueued.sort(
+      (a, b) =>
+        (expScore[b.color] || 0) - (expScore[a.color] || 0) + (Math.random() - 0.5) * 6
+    );
 
-    for (const group of bySeats.values()) {
-      const colors = group.map((g) => g.ref.color);
-      // Sort colors descending by front-curb priority (with slight randomness)
-      colors.sort(
-        (a, b) =>
-          (frontPriority[b] || 0) - (frontPriority[a] || 0) + (Math.random() - 0.5) * 3
-      );
-      // Sort vehicle slots so unblocked outer vehicles receive the highest-priority front colors!
-      group.sort((a, b) => Number(b.unblocked) - Number(a.unblocked));
-      group.forEach((item, i) => {
-        item.ref.color = colors[i];
-      });
-    }
+    allQueued.forEach((car, idx) => {
+      st.lanes[idx % 4].push(car);
+    });
+    st.laneSlides = [0.45, 0.45, 0.45, 0.45];
 
-    st.powerups.shuffle--;
-    st.jamTimer = 0;
-    sound.playPowerup();
-    for (const v of st.vehicles) {
-      const pose = this.renderer.getVehicleWorldPose(v);
-      this.spawnBurst(pose.x, pose.y, PALETTE[v.color].roof, 5);
-    }
-    this.updateToolButtons();
-    this.showToast("🔀 车场已重新调配颜色并解除全部冰封与盲盒！");
+    st.tools.refresh--;
+    sound.playTool();
+    this.updateToolUI();
+    this.showToast("🔄 已刷新车队，当前所需颜色已排至最前排！");
   }
 
-  // 1-chance Emergency Relief when bays jam
+  // Tool 3: 移出 (Move Out) — Lifts up to 2 cars out of the dashed slots onto the VIP plaza strip above!
+  useToolMoveOut() {
+    const st = this.state;
+    if (st.status !== "playing") return;
+    if (st.tools.moveout <= 0) {
+      this.showToast("本关「移出」次数已用完");
+      return;
+    }
+
+    const occupiedIndices = [];
+    for (let i = 0; i < st.unlockedSlots; i++) {
+      if (st.dock[i] && st.dock[i].arrived) occupiedIndices.push(i);
+    }
+
+    if (occupiedIndices.length === 0) {
+      this.showToast("当前停车位为空，车位快满时使用可腾出车位！");
+      return;
+    }
+
+    // Move up to 2 parked cars (starting from leftmost) up to VIP active buffer!
+    let moved = 0;
+    const L = this.renderer.layout;
+    for (const idx of occupiedIndices.slice(0, 2)) {
+      const car = st.dock[idx];
+      st.dock[idx] = null;
+
+      // Re-target any in-flight runners aimed at this slot!
+      const vipCar = {
+        ...car,
+        isVip: true,
+        renderX: L.slots[idx].x,
+        renderY: L.vipY,
+        bounce: 1
+      };
+      st.vipCars.push(vipCar);
+
+      for (const rb of st.runners) {
+        if (rb.targetCar === car) {
+          rb.targetCar = vipCar;
+          rb.ty = L.vipY - L.slotH * 0.35;
+        }
+      }
+
+      this.spawnConfetti(L.slots[idx].x, L.slots[idx].y, "#75e7fc", 10);
+      moved++;
+    }
+
+    st.tools.moveout--;
+    st.jamTimer = 0;
+    sound.playTool();
+    this.updateToolUI();
+    this.showToast(`🚗 已将 ${moved} 辆车移至上方临时区，腾出停车位！`);
+  }
+
+  // Tool 4: 升级 (Upgrade) — Unlocks 6th slot first; if already unlocked, upgrades & super-vacuums 25 matching pixels!
+  useToolUpgrade() {
+    const st = this.state;
+    if (st.status !== "playing") return;
+    if (st.tools.upgrade <= 0) {
+      this.showToast("本关「升级」次数已用完");
+      return;
+    }
+
+    if (st.unlockedSlots < 6) {
+      this.unlockExtraSlot();
+      return;
+    }
+
+    // Super-vacuum up to 28 pixels into parked cars (or deploy & fill a top car!)
+    const activeCollectors = [
+      ...st.dock.filter((c) => c && c.arrived && c.seats - c.incoming > 0),
+      ...st.vipCars.filter((c) => c.seats - c.incoming > 0)
+    ];
+
+    if (activeCollectors.length === 0) {
+      this.showToast("请先让车辆进入停车位，再使用升级极速收集！");
+      return;
+    }
+
+    let pulled = 0;
+    for (const colCar of activeCollectors) {
+      while (colCar.seats - colCar.incoming > 0 && pulled < 28) {
+        const pos = this.findAnyPixelOfColor(colCar.color);
+        if (!pos) break;
+        this.launchRunnerToCollector(pos.r, pos.c, colCar);
+        pulled++;
+      }
+      if (pulled >= 28) break;
+    }
+
+    if (pulled === 0) {
+      this.showToast("暂无更多同色方块可升级吸附");
+      return;
+    }
+
+    st.tools.upgrade--;
+    st.jamTimer = 0;
+    st.catCheerTimer = 0.9;
+    sound.playTool();
+    this.updateToolUI();
+    this.showToast(`⚡ 升级超级吸附！瞬间收集 ${pulled} 个同色方块！`);
+  }
+
+  findAnyPixelOfColor(color) {
+    const st = this.state;
+    for (let r = st.rows - 1; r >= 0; r--) {
+      for (let c = 0; c < st.cols; c++) {
+        const blk = st.board[r][c];
+        if (blk && blk.color === color) return { r, c };
+      }
+    }
+    return null;
+  }
+
+  deductOneSeatFromQueuedColor(color) {
+    const st = this.state;
+    for (let k = 3; k >= 0; k--) {
+      const lane = st.lanes[k];
+      for (let i = lane.length - 1; i >= 0; i--) {
+        if (lane[i].color === color && lane[i].seats > 0) {
+          lane[i].seats--;
+          if (lane[i].seats <= 0) lane.splice(i, 1);
+          return true;
+        }
+      }
+    }
+    return false;
+  }
+
   emergencyRevive() {
     const st = this.state;
     st.reviveUsed = true;
     st.status = "playing";
     st.jamTimer = 0;
+    if (st.unlockedSlots < 6) st.unlockedSlots = 6;
 
-    if (st.unlockedBays < st.maxBays) {
-      st.unlockedBays++;
-    }
-
-    // Force-fill & depart the leftmost occupied bay bus by pulling its matching passengers from anywhere in the pattern!
+    // Move 2 parked cars to VIP buffer AND vacuum 20 matching pixels!
     const L = this.renderer.layout;
-    for (let idx = 0; idx < st.unlockedBays; idx++) {
-      const b = st.bays[idx];
-      if (!b || !b.arrived) continue;
-      while (b.seats - b.incoming > 0) {
-        let foundCol = -1;
-        let foundRow = -1;
-        for (let c = 0; c < st.artCols && foundCol === -1; c++) {
-          const stack = st.columns[c];
-          for (let r = stack.length - 1; r >= 0; r--) {
-            if (stack[r].color === b.color) {
-              foundCol = c;
-              foundRow = r;
-              break;
-            }
-          }
-        }
-        if (foundCol === -1) break;
-        const p = st.columns[foundCol].splice(foundRow, 1)[0];
-        const sx = L.artStartX + (foundCol + 0.5) * L.pCell;
-        const sy = L.curbY - 12;
-        const bay = L.bays[idx];
-        b.incoming++;
-        st.runners.push({
-          color: p.color,
-          bayIndex: idx,
-          sx,
-          sy,
-          cx: (sx + bay.x) / 2,
-          cy: sy - 20,
-          tx: bay.x - 4,
-          ty: bay.y - bay.l * 0.25,
-          t: 0,
-          duration: 0.24
+    let moved = 0;
+    for (let i = 0; i < st.unlockedSlots && moved < 2; i++) {
+      if (st.dock[i] && st.dock[i].arrived) {
+        const car = st.dock[i];
+        st.dock[i] = null;
+        st.vipCars.push({
+          ...car,
+          isVip: true,
+          renderX: L.slots[i].x,
+          renderY: L.vipY,
+          bounce: 1
         });
+        moved++;
       }
-      break;
     }
 
-    sound.playPowerup();
-    this.updateToolButtons();
-    this.showToast("✨ 已紧急疏通站台并扩容车位，继续闯关！");
+    sound.playTool();
+    this.updateToolUI();
+    this.showToast("✨ 已移出疏通并解锁第 6 车位，继续闯关！");
   }
 
-  updateToolButtons() {
-    const st = this.state;
-    const pw = st.powerups;
-    document.getElementById("pw-bay-count").textContent = pw.bay;
-    document.getElementById("pw-airlift-count").textContent = pw.airlift;
-    document.getElementById("pw-summon-count").textContent = pw.summon;
-    document.getElementById("pw-shuffle-count").textContent = pw.shuffle;
+  updateToolUI() {
+    const t = this.state.tools;
+    document.getElementById("pw-clear-count").textContent = t.clear;
+    document.getElementById("pw-refresh-count").textContent = t.refresh;
+    document.getElementById("pw-moveout-count").textContent = t.moveout;
+    document.getElementById("pw-upgrade-count").textContent = t.upgrade;
 
-    document.getElementById("pw-bay").disabled =
-      pw.bay <= 0 || st.unlockedBays >= st.maxBays;
-    document.getElementById("pw-airlift").disabled =
-      pw.airlift <= 0 || st.vehicles.length === 0;
-    document.getElementById("pw-airlift").classList.toggle("active", st.airliftMode);
-    document.getElementById("pw-summon").disabled = pw.summon <= 0;
-    document.getElementById("pw-shuffle").disabled =
-      pw.shuffle <= 0 || st.vehicles.length === 0;
-
-    this.elModeBanner.classList.toggle("hidden", !st.airliftMode);
+    document.getElementById("pw-clear").disabled = t.clear <= 0;
+    document.getElementById("pw-refresh").disabled = t.refresh <= 0;
+    document.getElementById("pw-moveout").disabled = t.moveout <= 0;
+    document.getElementById("pw-upgrade").disabled = t.upgrade <= 0;
   }
 
-  updateHUD() {
-    const st = this.state;
-    const pct =
-      st.totalPassengers > 0
-        ? Math.round((st.clearedPassengers / st.totalPassengers) * 100)
-        : 100;
-    this.elProgressFill.style.width = `${pct}%`;
-    this.elProgressPct.textContent = `${pct}%`;
+  spawnConfetti(x, y, baseColor, count = 8) {
+    const extras = [baseColor, "#ffe34d", "#ff6b8b", "#72f030", "#75e7fc"];
+    for (let i = 0; i < count; i++) {
+      const ang = -Math.PI * 0.15 - Math.random() * Math.PI * 0.7;
+      const spd = 45 + Math.random() * 110;
+      this.state.particles.push({
+        x: x + (Math.random() - 0.5) * 10,
+        y,
+        vx: Math.cos(ang) * spd + (Math.random() - 0.5) * 40,
+        vy: Math.sin(ang) * spd - 20,
+        r: 2.2 + Math.random() * 2.2,
+        rot: Math.random() * Math.PI,
+        confetti: true,
+        color: extras[i % extras.length],
+        life: 0.28 + Math.random() * 0.2,
+        maxLife: 0.48
+      });
+    }
   }
 
   loop(ts) {
@@ -766,192 +618,172 @@ class EliminatePatternGame {
   update(dt) {
     const st = this.state;
     st.time += dt;
-    if (st.shake > 0) st.shake = Math.max(0, st.shake - dt * 18);
+    if (st.catCheerTimer > 0) st.catCheerTimer = Math.max(0, st.catCheerTimer - dt);
 
-    // Smooth column forward-slide decay
-    for (let c = 0; c < st.colSlides.length; c++) {
-      if (st.colSlides[c] > 0.001) {
-        st.colSlides[c] *= Math.exp(-15 * dt);
-        if (st.colSlides[c] < 0.005) st.colSlides[c] = 0;
+    // Smooth upward queue advance decay
+    for (let k = 0; k < 4; k++) {
+      if (st.laneSlides[k] > 0.001) {
+        st.laneSlides[k] *= Math.exp(-15 * dt);
+        if (st.laneSlides[k] < 0.004) st.laneSlides[k] = 0;
+      }
+      for (const car of st.lanes[k]) {
+        if (car.nudgeTimer > 0) car.nudgeTimer = Math.max(0, car.nudgeTimer - dt);
       }
     }
 
-    // Vehicle timers
-    for (const v of st.vehicles) {
-      if (v.bumpTimer > 0) v.bumpTimer = Math.max(0, v.bumpTimer - dt);
-      if (v.shakeTimer > 0) v.shakeTimer = Math.max(0, v.shakeTimer - dt);
-      if (v.spawnAnim > 0) v.spawnAnim = Math.max(0, v.spawnAnim - dt * 5);
+    // Slot flash & car bounce decay
+    for (let i = 0; i < st.slotFlash.length; i++) {
+      if (st.slotFlash[i] > 0) st.slotFlash[i] = Math.max(0, st.slotFlash[i] - dt * 3.2);
+    }
+    for (const c of st.dock) {
+      if (c && c.bounce > 0) c.bounce = Math.max(0, c.bounce - dt * 7);
+    }
+    for (const vc of st.vipCars) {
+      if (vc.bounce > 0) vc.bounce = Math.max(0, vc.bounce - dt * 7);
     }
 
-    // Bay bounce decay
-    for (const b of st.bays) {
-      if (b && b.bounce > 0) {
-        b.bounce = Math.max(0, b.bounce - dt * 6);
-      }
+    // Thumbs-up stickers & particles
+    for (let i = st.thumbsUps.length - 1; i >= 0; i--) {
+      st.thumbsUps[i].life -= dt;
+      if (st.thumbsUps[i].life <= 0) st.thumbsUps.splice(i, 1);
     }
-
-    // Particles & floating texts
     for (let i = st.particles.length - 1; i >= 0; i--) {
       const pt = st.particles[i];
       pt.x += pt.vx * dt;
       pt.y += pt.vy * dt;
-      pt.vy += 150 * dt;
+      pt.vy += 180 * dt;
+      pt.rot = (pt.rot || 0) + 5 * dt;
       pt.life -= dt;
       if (pt.life <= 0) st.particles.splice(i, 1);
     }
-    for (let i = st.floatingTexts.length - 1; i >= 0; i--) {
-      const ft = st.floatingTexts[i];
-      ft.y -= 30 * dt;
-      ft.life -= dt;
-      if (ft.life <= 0) st.floatingTexts.splice(i, 1);
+
+    // Decay cute face stickers on blocks
+    for (let r = 0; r < st.rows; r++) {
+      for (let c = 0; c < st.cols; c++) {
+        const blk = st.board[r][c];
+        if (blk && blk.emojiTimer > 0) {
+          blk.emojiTimer = Math.max(0, blk.emojiTimer - dt);
+        }
+      }
     }
 
     if (st.status !== "playing") return;
     st.elapsed += dt;
 
-    // Combo decay
     if (st.comboTimer > 0) {
       st.comboTimer -= dt;
-      if (st.comboTimer <= 0) {
-        st.combo = 0;
-        this.elComboPill.classList.add("hidden");
+      if (st.comboTimer <= 0) st.combo = 0;
+    }
+
+    // Occasionally pop a cute tiny yellow face sticker on 1-2 remaining blocks (like 00:04 & 00:13 in video!)
+    st.stickerTimer -= dt;
+    if (st.stickerTimer <= 0) {
+      st.stickerTimer = 2.6 + Math.random() * 2.0;
+      const candidates = [];
+      for (let r = 2; r < st.rows - 1; r += 2) {
+        for (let c = 1; c < st.cols - 1; c += 3) {
+          if (st.board[r][c]) candidates.push(st.board[r][c]);
+        }
+      }
+      if (candidates.length > 0) {
+        const pick = candidates[Math.floor(Math.random() * candidates.length)];
+        pick.emoji = Math.random() < 0.55 ? "smile" : "pout";
+        pick.emojiTimer = 1.9;
       }
     }
 
-    this.updateDrivingVehicles(dt);
-    this.updateBoarding(dt);
+    this.updateLeapingCars(dt);
+    this.updateFrontierCollection(dt);
     this.updateRunners(dt);
     this.checkWinOrJam(dt);
   }
 
-  updateDrivingVehicles(dt) {
+  updateLeapingCars(dt) {
     const st = this.state;
-    for (let i = st.drivingVehicles.length - 1; i >= 0; i--) {
-      const mv = st.drivingVehicles[i];
-      let remStep = mv.speed * dt;
-
-      while (remStep > 0 && mv.wpIndex < mv.waypoints.length) {
-        const target = mv.waypoints[mv.wpIndex];
-        const dx = target.x - mv.x;
-        const dy = target.y - mv.y;
-        const dist = Math.hypot(dx, dy);
-
-        if (dist > 0.5) {
-          const desiredAngle =
-            mv.mode === "to_bay" && mv.wpIndex === mv.waypoints.length - 1 && dist < 24
-              ? BAY_PARK_ANGLE
-              : Math.atan2(dy, dx);
-          mv.angle = lerpAngle(mv.angle, desiredAngle, dt * 26);
+    for (let i = st.leapingCars.length - 1; i >= 0; i--) {
+      const fc = st.leapingCars[i];
+      fc.t += dt;
+      if (fc.t >= fc.duration) {
+        st.leapingCars.splice(i, 1);
+        const slotCar = st.dock[fc.slotIdx];
+        if (slotCar) {
+          slotCar.arrived = true;
+          slotCar.bounce = 1;
+          st.slotFlash[fc.slotIdx] = 1;
+          sound.playCarLand();
         }
-
-        // Smoothly morph dimensions toward bay scale on final approach
-        if (mv.mode === "to_bay" && mv.wpIndex === mv.waypoints.length - 1) {
-          mv.widthPx += (mv.targetWidthPx - mv.widthPx) * Math.min(1, dt * 16);
-          mv.lengthPx += (mv.targetLengthPx - mv.lengthPx) * Math.min(1, dt * 16);
-        }
-
-        if (dist <= remStep) {
-          mv.x = target.x;
-          mv.y = target.y;
-          remStep -= dist;
-          mv.wpIndex++;
-        } else {
-          mv.x += (dx / dist) * remStep;
-          mv.y += (dy / dist) * remStep;
-          remStep = 0;
-        }
-      }
-
-      // Subtle white exhaust puff while driving
-      if (Math.random() < 0.35) {
-        st.particles.push({
-          x: mv.x - Math.cos(mv.angle) * (mv.lengthPx * 0.45),
-          y: mv.y - Math.sin(mv.angle) * (mv.lengthPx * 0.45),
-          vx: (Math.random() - 0.5) * 18,
-          vy: -12 - Math.random() * 14,
-          r: 2.2 + Math.random() * 1.8,
-          color: "rgba(255, 255, 255, 0.7)",
-          life: 0.22,
-          maxLife: 0.22
-        });
-      }
-
-      if (mv.wpIndex >= mv.waypoints.length) {
-        if (mv.mode === "to_bay") {
-          const baySlot = st.bays[mv.bayIndex];
-          if (baySlot) {
-            baySlot.arrived = true;
-            baySlot.bounce = 1;
-            sound.playPark();
-          }
-          this.updateToolButtons();
-        }
-        st.drivingVehicles.splice(i, 1);
       }
     }
   }
 
-  updateBoarding(dt) {
+  launchRunnerToCollector(r, c, collectorCar) {
     const st = this.state;
-    st.boardCooldown -= dt;
-    if (st.boardCooldown > 0) return;
-
     const L = this.renderer.layout;
-    let launchedThisTick = 0;
+    const blk = st.board[r][c];
+    if (!blk) return;
+    st.board[r][c] = null;
+    collectorCar.incoming++;
 
-    // Round-robin scan across columns so front-row passengers run in naturally from all sides!
-    for (let step = 0; step < st.artCols; step++) {
-      const c = (st.scanOffset + step) % st.artCols;
-      const stack = st.columns[c];
-      if (stack.length === 0) continue;
+    const sx = L.boardLeft + (c + 0.5) * L.cell;
+    const sy = L.boardTop + (r + 0.5) * L.cell;
 
-      const frontPass = stack[stack.length - 1];
+    let tx;
+    let ty;
+    if (collectorCar.isVip) {
+      tx = collectorCar.renderX || L.w / 2;
+      ty = (collectorCar.renderY || L.vipY) - L.slotH * 0.34;
+    } else {
+      const sIdx = st.dock.indexOf(collectorCar);
+      const sl = L.slots[Math.max(0, sIdx)];
+      tx = sl.x;
+      ty = sl.y - sl.h * 0.38; // Right into the car's front hood!
+    }
 
-      // Find leftmost arrived bus matching frontPass.color with unreserved seats
-      let matchBayIdx = -1;
-      for (let b = 0; b < st.unlockedBays; b++) {
-        const bus = st.bays[b];
-        if (bus && bus.arrived && bus.color === frontPass.color && bus.seats - bus.incoming > 0) {
-          matchBayIdx = b;
-          break;
-        }
-      }
+    st.runners.push({
+      color: blk.color,
+      targetCar: collectorCar,
+      sx,
+      sy,
+      cx: (sx + tx) / 2 + (Math.random() - 0.5) * 26,
+      cy: (sy + ty) / 2 + 8,
+      tx,
+      ty,
+      t: 0,
+      duration: 0.23 + Math.random() * 0.06
+    });
+  }
 
-      if (matchBayIdx !== -1) {
-        stack.pop();
-        st.colSlides[c] = Math.min(2.5, (st.colSlides[c] || 0) + 1);
-        const bus = st.bays[matchBayIdx];
-        bus.incoming++;
+  // Exact In-Place Bottom-Connected Flood-Fill Cascade!
+  updateFrontierCollection(dt) {
+    const st = this.state;
+    st.collectCooldown -= dt;
+    if (st.collectCooldown > 0) return;
 
-        const sx = L.artStartX + (c + 0.5) * L.pCell;
-        const sy = L.curbY - L.pCell * 0.3;
-        const bay = L.bays[matchBayIdx];
-        const tx = bay.x - 4;
-        const ty = bay.y - bay.l * 0.25;
+    // Gather all active parked cars (VIP cars + Dock slot cars left-to-right) with open capacity
+    const collectors = [
+      ...st.vipCars.filter((c) => c.seats - c.incoming > 0),
+      ...st.dock.filter((c) => c && c.arrived && c.seats - c.incoming > 0)
+    ];
+    if (collectors.length === 0) return;
 
-        st.runners.push({
-          color: frontPass.color,
-          bayIndex: matchBayIdx,
-          sx,
-          sy,
-          cx: (sx + tx) / 2 + (sx < tx ? -10 : 10),
-          cy: (sy + ty) / 2 - 12,
-          tx,
-          ty,
-          t: 0,
-          duration: 0.25
-        });
+    const exposed = getExposedPixels(st.board);
+    if (exposed.length === 0) return;
 
-        launchedThisTick++;
-        if (launchedThisTick >= 2) {
-          st.scanOffset = (c + 1) % st.artCols;
-          break;
-        }
+    // Launch up to 4 matching blocks per 0.036s tick (~110 blocks/sec across multiple cars—rapid lively streams!)
+    let launched = 0;
+    for (const px of exposed) {
+      const matchCar = collectors.find(
+        (car) => car.color === px.color && car.seats - car.incoming > 0
+      );
+      if (matchCar) {
+        this.launchRunnerToCollector(px.r, px.c, matchCar);
+        launched++;
+        if (launched >= 4) break;
       }
     }
 
-    if (launchedThisTick > 0) {
-      st.boardCooldown = 0.052;
+    if (launched > 0) {
+      st.collectCooldown = 0.036;
     }
   }
 
@@ -960,66 +792,50 @@ class EliminatePatternGame {
     const L = this.renderer.layout;
 
     for (let i = st.runners.length - 1; i >= 0; i--) {
-      const r = st.runners[i];
-      r.t += dt;
-      if (r.t < r.duration) continue;
+      const rb = st.runners[i];
+      rb.t += dt;
+      if (rb.t < rb.duration) continue;
 
       st.runners.splice(i, 1);
-      const bus = st.bays[r.bayIndex];
-      st.remainingPassengers = Math.max(0, st.remainingPassengers - 1);
-      st.clearedPassengers++;
+      st.remainingBlocks = Math.max(0, st.remainingBlocks - 1);
+      st.clearedBlocks++;
 
       st.combo++;
       if (st.combo > st.maxCombo) st.maxCombo = st.combo;
-      st.comboTimer = 1.9;
-      if (st.combo >= 4) {
-        this.elComboPill.textContent = `连消 ×${st.combo}`;
-        this.elComboPill.classList.remove("hidden");
-      }
+      st.comboTimer = 1.6;
 
-      sound.playBoard(st.combo);
-      this.spawnBurst(r.tx, r.ty, PALETTE[r.color].roof, 4);
-      this.updateHUD();
+      sound.playPixelPop(st.combo);
 
-      if (bus) {
-        bus.incoming = Math.max(0, bus.incoming - 1);
-        bus.seats = Math.max(0, bus.seats - 1);
-        bus.bounce = 1;
+      const car = rb.targetCar;
+      if (car) {
+        car.incoming = Math.max(0, car.incoming - 1);
+        car.seats = Math.max(0, car.seats - 1);
+        car.bounce = 1;
 
-        // Bus is completely full -> cheer & depart right along the highway!
-        if (bus.seats <= 0 && bus.incoming <= 0) {
-          const bay = L.bays[r.bayIndex];
-          st.bays[r.bayIndex] = null;
-          sound.playBusDepart();
+        // Hood confetti splash (exact match to video!)
+        this.spawnConfetti(rb.tx, rb.ty, PALETTE[rb.color].roof, 4);
 
-          st.floatingTexts.push({
-            x: bay.x,
-            y: bay.y - 18,
-            text: "满载出发!",
-            color: "#ffe45e",
-            life: 0.75,
-            maxLife: 0.75
-          });
+        // Car reached 0 -> pop 👍 Thumbs-Up and clear slot!
+        if (car.seats <= 0 && car.incoming <= 0) {
+          sound.playCarComplete();
+          st.catCheerTimer = 0.65;
 
-          st.drivingVehicles.push({
-            mode: "depart",
-            bayIndex: -1,
-            color: bus.color,
-            len: bus.len,
-            mystery: false,
-            frozen: 0,
-            x: bay.x,
-            y: bay.y,
-            angle: BAY_PARK_ANGLE,
-            widthPx: bay.w * 0.86,
-            lengthPx: bay.l * 0.9,
-            waypoints: [
-              { x: bay.x + 16, y: L.highwayY },
-              { x: L.w + 90, y: L.highwayY }
-            ],
-            wpIndex: 0,
-            speed: 740
-          });
+          if (car.isVip) {
+            const vIdx = st.vipCars.indexOf(car);
+            const vx = car.renderX || L.w / 2;
+            const vy = car.renderY || L.vipY;
+            if (vIdx !== -1) st.vipCars.splice(vIdx, 1);
+            this.spawnConfetti(vx, vy, PALETTE[car.color].roof, 14);
+            st.thumbsUps.push({ x: vx, y: vy, life: 0.65, maxLife: 0.65 });
+          } else {
+            const sIdx = st.dock.indexOf(car);
+            if (sIdx !== -1) {
+              const sl = L.slots[sIdx];
+              st.dock[sIdx] = null;
+              this.spawnConfetti(sl.x, sl.y, PALETTE[car.color].roof, 14);
+              st.thumbsUps.push({ x: sl.x, y: sl.y, life: 0.65, maxLife: 0.65 });
+            }
+          }
         }
       }
     }
@@ -1028,76 +844,57 @@ class EliminatePatternGame {
   checkWinOrJam(dt) {
     const st = this.state;
 
-    // Victory: all passengers cleared and no runners left!
-    if (st.remainingPassengers <= 0 && st.runners.length === 0) {
-      this.finishGame(true);
+    // Victory: all 784 pixel blocks collected!
+    if (st.remainingBlocks <= 0 && st.runners.length === 0) {
+      this.finishLevel(true);
       return;
     }
 
-    // Check station jam
-    const activeBays = st.bays.slice(0, st.unlockedBays);
-    const allOccupiedAndArrived = activeBays.every((b) => b !== null && b.arrived);
-    const toBayInFlight = st.drivingVehicles.some((mv) => mv.mode === "to_bay");
-
-    if (!allOccupiedAndArrived || toBayInFlight || st.runners.length > 0) {
+    const activeSlots = st.dock.slice(0, st.unlockedSlots);
+    const allFull = activeSlots.every((c) => c !== null && c.arrived);
+    if (!allFull || st.leapingCars.length > 0 || st.runners.length > 0) {
       st.jamTimer = 0;
       const nearlyFull =
-        activeBays.filter((b) => b !== null).length >= st.unlockedBays - 1 &&
-        st.remainingPassengers > 12;
-      this.elJamWarning.classList.toggle("hidden", !nearlyFull);
+        activeSlots.filter((c) => c !== null).length >= st.unlockedSlots - 1 &&
+        st.remainingBlocks > 25;
+      this.elJamWarn.classList.toggle("hidden", !nearlyFull);
       return;
     }
 
-    // Check if any front-curb passenger can board any parked bus
-    const activeColors = new Set(activeBays.filter((b) => b.seats > 0).map((b) => b.color));
-    const canAnyBoard = st.columns.some(
-      (col) => col.length > 0 && activeColors.has(col[col.length - 1].color)
+    // Check if any exposed pixel matches any active collector
+    const exposed = getExposedPixels(st.board);
+    const activeColors = new Set(
+      [...activeSlots, ...st.vipCars].filter((c) => c && c.seats > 0).map((c) => c.color)
     );
-
-    if (canAnyBoard) {
+    const canCollect = exposed.some((px) => activeColors.has(px.color));
+    if (canCollect) {
       st.jamTimer = 0;
       return;
     }
 
-    this.elJamWarning.classList.remove("hidden");
+    this.elJamWarn.classList.remove("hidden");
     st.jamTimer += dt;
-    if (st.jamTimer >= 1.25) {
-      this.finishGame(false);
+    if (st.jamTimer >= 1.35) {
+      this.finishLevel(false);
     }
   }
 
-  finishGame(won) {
+  finishLevel(won) {
     const st = this.state;
     st.status = won ? "won" : "lost";
-    this.elJamWarning.classList.add("hidden");
+    this.elJamWarn.classList.add("hidden");
 
-    // Draw level artwork preview in Result Modal
     renderArtThumbnail(document.getElementById("result-art-canvas"), st.config.art);
 
     let stars = 0;
     if (won) {
-      // Confetti celebration on canvas!
       const L = this.renderer.layout;
-      const confettiColors = ["#ff4749", "#ffe042", "#24d658", "#4596ff", "#f55eeb"];
-      for (let k = 0; k < 42; k++) {
-        st.particles.push({
-          x: L.w * (0.2 + Math.random() * 0.6),
-          y: L.h * 0.28,
-          vx: (Math.random() - 0.5) * 260,
-          vy: -80 - Math.random() * 190,
-          r: 3 + Math.random() * 3,
-          color: confettiColors[k % confettiColors.length],
-          life: 0.9 + Math.random() * 0.5,
-          maxLife: 1.4
-        });
+      for (let i = 0; i < 5; i++) {
+        this.spawnConfetti(L.w * (0.2 + i * 0.15), L.h * 0.35, "#ffe34d", 10);
       }
-
-      stars = !st.reviveUsed && st.unlockedBays === 5 ? 3 : !st.reviveUsed ? 2 : 1;
+      stars = !st.reviveUsed && st.unlockedSlots === 5 ? 3 : !st.reviveUsed ? 2 : 1;
       const prev = this.progress.stars[st.levelNum] || 0;
       this.progress.stars[st.levelNum] = Math.max(prev, stars);
-      if (st.levelNum >= this.progress.unlocked && st.levelNum < LEVEL_CONFIGS.length) {
-        this.progress.unlocked = st.levelNum + 1;
-      }
       saveProgress(this.progress);
       sound.playVictory();
     } else {
@@ -1105,19 +902,17 @@ class EliminatePatternGame {
     }
 
     document.getElementById("result-title").textContent = won
-      ? st.levelNum === LEVEL_CONFIGS.length
-        ? "全图案大满贯！"
-        : "图案消除成功！"
-      : "站台车位已满！";
+      ? `「${st.config.name}」消除成功！`
+      : "停车位已满！";
     document.getElementById("result-desc").textContent = won
-      ? `成功清空第 ${st.levelNum} 关「${st.config.name}」全部 ${st.totalPassengers} 名小人乘客！`
-      : "当前站台停满了与最前排乘客不同色的车辆";
+      ? `完美清空全部 ${st.totalBlocks} 颗像素方块！`
+      : "当前停靠车辆的颜色均被其他颜色方块遮挡";
 
-    document.querySelectorAll("#result-stars .r-star").forEach((el, idx) => {
+    document.querySelectorAll("#result-stars .star-i").forEach((el, idx) => {
       el.classList.toggle("lit", idx < stars);
     });
 
-    document.getElementById("stat-cleared").textContent = `${st.clearedPassengers}/${st.totalPassengers}`;
+    document.getElementById("stat-cleared").textContent = `${st.clearedBlocks}/${st.totalBlocks}`;
     document.getElementById("stat-combo").textContent = `×${st.maxCombo}`;
     document.getElementById("stat-time").textContent = `${Math.max(1, Math.round(st.elapsed))}s`;
 
@@ -1127,7 +922,7 @@ class EliminatePatternGame {
     if (won) {
       btnRevive.classList.add("hidden");
       btnNext.classList.remove("hidden");
-      btnNext.textContent = st.levelNum < LEVEL_CONFIGS.length ? "下一关" : "再玩第 1 关";
+      btnNext.textContent = st.levelNum < LEVEL_CONFIGS.length ? "下一关" : "回到第1关";
     } else {
       btnNext.classList.add("hidden");
       btnRevive.classList.toggle("hidden", st.reviveUsed);
@@ -1143,50 +938,41 @@ class EliminatePatternGame {
     grid.innerHTML = "";
 
     LEVEL_CONFIGS.forEach((cfg) => {
-      const unlocked = cfg.id <= this.progress.unlocked;
       const stars = this.progress.stars[cfg.id] || 0;
+      const card = document.createElement("button");
+      card.className = "gal-card";
+      if (cfg.id === this.currentLevelNum) card.classList.add("current");
 
-      const btn = document.createElement("button");
-      btn.className = "lvl-tile";
-      if (cfg.id === this.currentLevelNum) btn.classList.add("current");
-      if (!unlocked) btn.classList.add("locked");
-      btn.disabled = !unlocked;
+      const thumb = document.createElement("div");
+      thumb.className = "gal-thumb";
+      const cvs = document.createElement("canvas");
+      cvs.width = 56;
+      cvs.height = 56;
+      renderArtThumbnail(cvs, cfg.art);
+      thumb.appendChild(cvs);
 
-      const thumbDiv = document.createElement("div");
-      thumbDiv.className = "lvl-thumb";
-      if (unlocked) {
-        const cvs = document.createElement("canvas");
-        cvs.width = 56;
-        cvs.height = 56;
-        renderArtThumbnail(cvs, cfg.art);
-        thumbDiv.appendChild(cvs);
-      } else {
-        thumbDiv.innerHTML = `<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="#8097b5" stroke-width="2.3" stroke-linecap="round"><rect x="5" y="11" width="14" height="10" rx="3" fill="#c7d6ea"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/></svg>`;
-      }
+      const num = document.createElement("span");
+      num.className = "gal-num";
+      num.textContent = `第 ${cfg.id} 关`;
 
-      const numSpan = document.createElement("span");
-      numSpan.className = "lvl-num";
-      numSpan.textContent = `第 ${cfg.id} 关`;
+      const name = document.createElement("span");
+      name.className = "gal-name";
+      name.textContent = cfg.name;
 
-      const nameSpan = document.createElement("span");
-      nameSpan.className = "lvl-name";
-      nameSpan.textContent = unlocked ? cfg.name : "待解锁";
+      const starEl = document.createElement("span");
+      starEl.className = "gal-stars";
+      starEl.textContent = `${"★".repeat(stars)}${"☆".repeat(3 - stars)}`;
 
-      const starsSpan = document.createElement("span");
-      starsSpan.className = "lvl-stars";
-      starsSpan.textContent = `${"★".repeat(stars)}${"☆".repeat(3 - stars)}`;
-
-      btn.append(thumbDiv, numSpan, nameSpan, starsSpan);
-      btn.addEventListener("click", () => {
+      card.append(thumb, num, name, starEl);
+      card.addEventListener("click", () => {
         this.modalLevels.classList.add("hidden");
-        this.modalStart.classList.add("hidden");
-        this.loadLevel(cfg.id, false);
+        this.loadLevel(cfg.id);
       });
-      grid.appendChild(btn);
+      grid.appendChild(card);
     });
 
     this.modalLevels.classList.remove("hidden");
   }
 }
 
-new EliminatePatternGame();
+new PixelCarPuzzleGame();
