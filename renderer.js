@@ -39,7 +39,9 @@ export class GameRenderer {
     const boardTop = Math.max(32, Math.round(h * 0.042));
     const minSideBezel = Math.max(14, Math.round(w * 0.042));
     const boardMaxW = w - minSideBezel * 2;
-    const boardMaxH = Math.round(h * 0.485);
+    // Let the portrait board use more of the upper playfield. The old 48.5%
+    // cap made short phone viewports shrink the artwork and leave wide side gaps.
+    const boardMaxH = Math.round(h * 0.56);
 
     const rows = state ? state.rows : 34;
     const cols = state ? state.cols : 30;
@@ -50,6 +52,7 @@ export class GameRenderer {
     const boardBottom = Math.round(boardTop + boardH);
 
     // Middle Plaza & 6 Upright Parking Slots
+    // Preserve a readable plaza between the enlarged artwork and the car queue.
     const trayTop = Math.round(Math.max(boardBottom + 98, h * 0.678));
     const plazaCenterY = Math.round((boardBottom + trayTop) / 2) + 4;
 
