@@ -1,7 +1,13 @@
-// Synthesized Web Audio API sound effects with WeChat / iOS / Android mobile unlock support
+// Synthesized Toy-Arcade & Marimba Web Audio SFX with WeChat iOS/Android unlock support
 
 const SILENT_WAV_DATA_URI =
   "data:audio/wav;base64,UklGRigAAABXQVZFZm10IBIAAAABAAEARKwAAIhYAQACABAAAABkYXRhAgAAAAEA";
+
+// Pentatonic major scale frequencies for joyful escalating passenger-boarding chimes
+const PENTATONIC = [
+  523.25, 587.33, 659.25, 783.99, 880.0,
+  1046.5, 1174.66, 1318.51, 1567.98, 1760.0
+];
 
 class SoundManager {
   constructor() {
@@ -9,26 +15,21 @@ class SoundManager {
     this.muted = false;
     this.unlocked = false;
     this.unlockAudioEl = null;
+    this.lastBoardSoundAt = 0;
     this.setupMobileUnlock();
   }
 
   setupMobileUnlock() {
     if (typeof window === "undefined") return;
 
-    const handleGesture = () => {
-      this.unlock();
-    };
+    const handleGesture = () => this.unlock();
 
-    // Listen to multiple gesture types because iOS WKWebView & WeChat X5 differ
     window.addEventListener("touchstart", handleGesture, { passive: true, capture: true });
     window.addEventListener("touchend", handleGesture, { passive: true, capture: true });
     window.addEventListener("pointerdown", handleGesture, { passive: true, capture: true });
     window.addEventListener("click", handleGesture, { passive: true, capture: true });
-
-    // WeChat built-in bridge event (auto-unlocks on WeChat iOS/Android)
     document.addEventListener("WeixinJSBridgeReady", handleGesture, false);
 
-    // Re-resume if user switches apps or returns from lock screen (iOS "interrupted" state)
     document.addEventListener("visibilitychange", () => {
       if (!document.hidden && this.ctx && this.ctx.state !== "running") {
         this.ctx.resume().catch(() => {});
@@ -47,7 +48,6 @@ class SoundManager {
   }
 
   unlock() {
-    // Allow playback even when iOS mute switch is on (iOS 17+ WKWebView/Safari)
     try {
       if ("audioSession" in navigator && navigator.audioSession) {
         navigator.audioSession.type = "playback";
@@ -59,7 +59,6 @@ class SoundManager {
       if (ctx.state !== "running") {
         ctx.resume().catch(() => {});
       }
-      // Play a 1-sample silent buffer synchronously to unlock iOS WebKit audio
       if (!this.unlocked) {
         try {
           const buffer = ctx.createBuffer(1, 1, 22050);
@@ -71,7 +70,6 @@ class SoundManager {
       }
     }
 
-    // Also prime HTMLAudioElement once (helps WeChat iOS/Android WebView open audio channel)
     if (!this.unlocked) {
       try {
         if (!this.unlockAudioEl) {
@@ -112,11 +110,11 @@ class SoundManager {
       osc.type = type;
       osc.frequency.setValueAtTime(freq, now);
       if (slideTo) {
-        osc.frequency.exponentialRampToValueAtTime(Math.max(20, slideTo), now + duration);
+        osc.frequency.exponentialRampToValueAtTime(Math.max(25, slideTo), now + duration);
       }
 
       gain.gain.setValueAtTime(0.0001, now);
-      gain.gain.linearRampToValueAtTime(gainVal, now + 0.012);
+      gain.gain.linearRampToValueAtTime(gainVal, now + 0.01);
       gain.gain.exponentialRampToValueAtTime(0.0001, now + duration);
 
       osc.connect(gain);
@@ -126,7 +124,7 @@ class SoundManager {
     } catch {}
   }
 
-  tone(freq, duration, type = "sine", gainVal = 0.16, slideTo = null, delay = 0) {
+  tone(freq, duration, type = "sine", gainVal = 0.15, slideTo = null, delay = 0) {
     if (this.muted) return;
     const ctx = this.ensureContext();
     if (!ctx) return;
@@ -145,57 +143,62 @@ class SoundManager {
     }
   }
 
-  playDeploy() {
-    this.tone(320, 0.12, "triangle", 0.16, 620);
+  // Car pulls out of parking spot
+  playCarMove() {
+    this.tone(280, 0.11, "triangle", 0.15, 520);
   }
 
+  // Car parks neatly into diagonal bay
+  playPark() {
+    this.tone(440, 0.08, "sine", 0.12, 560);
+  }
+
+  // Blocked car rubbery bonk
   playBlocked() {
-    this.tone(170, 0.11, "sawtooth", 0.1, 110);
+    this.tone(165, 0.09, "triangle", 0.16, 95);
+    this.tone(125, 0.1, "sine", 0.12, 80, 0.04);
   }
 
-  playFire() {
-    this.tone(420, 0.08, "square", 0.07, 180);
+  // Passenger hops aboard bus (escalating pentatonic marimba pop!)
+  playBoard(combo = 1) {
+    const nowMs = performance.now();
+    if (nowMs - this.lastBoardSoundAt < 36) return;
+    this.lastBoardSoundAt = nowMs;
+    const note = PENTATONIC[(Math.max(1, combo) - 1) % PENTATONIC.length];
+    this.tone(note, 0.095, "sine", 0.14, note * 1.06);
   }
 
-  playHit(combo = 1, armorCrack = false) {
-    if (armorCrack) {
-      this.tone(540, 0.09, "triangle", 0.13, 780);
-      return;
-    }
-    const base = 360 * Math.pow(1.06, Math.min(combo, 16));
-    this.tone(base, 0.11, "sine", 0.14, base * 1.25);
-  }
-
-  playCannonDone() {
-    this.tone(520, 0.1, "triangle", 0.12, 780);
-    this.tone(780, 0.14, "sine", 0.12, 1040, 0.06);
-  }
-
-  playFreeze() {
-    this.tone(880, 0.18, "sine", 0.14, 1320);
-    this.tone(1100, 0.25, "triangle", 0.12, 1760, 0.08);
+  // Bus reaches 0 seats (full!) and departs with cheerful double horn + sparkle
+  playBusDepart() {
+    this.tone(587.33, 0.09, "triangle", 0.14, 620);
+    this.tone(783.99, 0.13, "triangle", 0.15, 880, 0.075);
   }
 
   playReveal() {
-    this.tone(480, 0.12, "sine", 0.12, 720);
+    this.tone(660, 0.1, "sine", 0.12, 990);
+  }
+
+  playIceShatter() {
+    this.tone(1046, 0.09, "triangle", 0.12, 1560);
+    this.tone(1318, 0.11, "sine", 0.1, 1860, 0.05);
   }
 
   playPowerup() {
-    this.tone(440, 0.09, "triangle", 0.14, 660);
-    this.tone(660, 0.14, "triangle", 0.14, 880, 0.07);
+    this.tone(523.25, 0.09, "triangle", 0.15, 659.25);
+    this.tone(659.25, 0.14, "triangle", 0.15, 1046.5, 0.07);
   }
 
   playVictory() {
-    const notes = [523.25, 659.25, 783.99, 1046.5];
+    const notes = [523.25, 659.25, 783.99, 1046.5, 1318.51];
     notes.forEach((n, i) => {
-      this.tone(n, 0.22, "triangle", 0.17, null, i * 0.09);
+      this.tone(n, 0.24, "triangle", 0.16, null, i * 0.085);
     });
   }
 
   playDefeat() {
     const notes = [392, 349.23, 311.13, 261.63];
     notes.forEach((n, i) => {
-      this.tone(n, 0.24, "sawtooth", 0.09, null, i * 0.12);
+      this.tone(n, 0.22, "triangle", 0.13, null, i * 0.11);
     });
   }
 }

@@ -1,8 +1,15 @@
-import { sound } from "./audio.js?v=2";
-import { COLORS, DIR_ARROWS, LEVEL_CONFIGS, buildLevel } from "./levels.js";
-import { ArenaRenderer } from "./renderer.js";
+import { sound } from "./audio.js?v=4";
+import {
+  PALETTE,
+  LEVEL_CONFIGS,
+  buildLevel,
+  getVehicleCells,
+  getExitRayCells
+} from "./levels.js?v=4";
+import { GameRenderer } from "./renderer.js?v=4";
 
-const STORAGE_KEY = "dragon_rescue_progress_v1";
+const STORAGE_KEY = "xiaochu_bus_pattern_v2";
+const BAY_PARK_ANGLE = -0.46 - Math.PI / 2;
 
 function loadProgress() {
   try {
@@ -12,34 +19,57 @@ function loadProgress() {
   return { unlocked: 1, stars: {} };
 }
 
-function saveProgress(progress) {
+function saveProgress(p) {
   try {
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(progress));
+    localStorage.setItem(STORAGE_KEY, JSON.stringify(p));
   } catch {}
 }
 
-class DragonRescueGame {
+function lerpAngle(a, b, t) {
+  let diff = ((b - a + Math.PI * 3) % (Math.PI * 2)) - Math.PI;
+  return a + diff * Math.min(1, t);
+}
+
+// Render crisp mini pixel-art thumbnail onto a small canvas
+function renderArtThumbnail(canvas, artLines) {
+  const ctx = canvas.getContext("2d");
+  const rows = artLines.length;
+  const cols = artLines[0].length;
+  const w = canvas.width;
+  const h = canvas.height;
+  ctx.clearRect(0, 0, w, h);
+
+  const cell = Math.floor(Math.min((w - 6) / cols, (h - 6) / rows));
+  const ox = Math.floor((w - cell * cols) / 2);
+  const oy = Math.floor((h - cell * rows) / 2);
+
+  for (let r = 0; r < rows; r++) {
+    const line = artLines[r].trim();
+    for (let c = 0; c < cols; c++) {
+      const ch = line[c];
+      const theme = PALETTE[ch] || PALETTE.W;
+      ctx.fillStyle = theme.body;
+      ctx.beginPath();
+      ctx.roundRect(ox + c * cell, oy + r * cell, cell - 0.6, cell - 0.6, Math.max(1, cell * 0.22));
+      ctx.fill();
+    }
+  }
+}
+
+class EliminatePatternGame {
   constructor() {
     this.progress = loadProgress();
-    this.canvas = document.getElementById("arena-canvas");
-    this.renderer = new ArenaRenderer(this.canvas);
+    this.canvas = document.getElementById("game-canvas");
+    this.renderer = new GameRenderer(this.canvas);
 
-    // DOM refs
+    // HUD & Overlay DOM elements
     this.elLevel = document.getElementById("hud-level");
-    this.elSubtitle = document.getElementById("hud-subtitle");
-    this.elScales = document.getElementById("hud-scales");
+    this.elArtName = document.getElementById("hud-art-name");
     this.elProgressFill = document.getElementById("hud-progress-fill");
-    this.elNextSwatch = document.getElementById("next-swatch");
-    this.elNextCount = document.getElementById("next-count");
-    this.elComboBadge = document.getElementById("combo-badge");
-    this.elComboText = document.getElementById("combo-text");
-    this.elFreezeBanner = document.getElementById("freeze-banner");
-    this.elFreezeTimer = document.getElementById("freeze-timer");
-    this.elDangerVignette = document.getElementById("danger-vignette");
-    this.elDockSlots = document.getElementById("dock-slots");
-    this.elDockTip = document.getElementById("dock-tip");
-    this.elBoardGrid = document.getElementById("board-grid");
-    this.elFxLayer = document.getElementById("fx-layer");
+    this.elProgressPct = document.getElementById("hud-progress-pct");
+    this.elComboPill = document.getElementById("combo-pill");
+    this.elModeBanner = document.getElementById("mode-banner");
+    this.elJamWarning = document.getElementById("jam-warning");
     this.elToast = document.getElementById("toast");
 
     // Modals
@@ -47,50 +77,111 @@ class DragonRescueGame {
     this.modalResult = document.getElementById("modal-result");
     this.modalLevels = document.getElementById("modal-levels");
 
-    // State
     this.currentLevelNum = Math.min(this.progress.unlocked, LEVEL_CONFIGS.length);
     this.state = null;
-    this.lastFrame = 0;
+    this.lastTs = 0;
     this.toastTimer = null;
 
-    this.bindUI();
+    this.bindEvents();
     this.loadLevel(this.currentLevelNum, true);
 
-    window.addEventListener("resize", () => this.renderer.resize());
+    window.addEventListener("resize", () => {
+      this.renderer.resize(this.state);
+    });
+
     requestAnimationFrame((ts) => this.loop(ts));
   }
 
-  bindUI() {
-    document.getElementById("btn-start-play").addEventListener("click", () => {
+  bindEvents() {
+    // Canvas direct tap & swipe interaction
+    let dragStart = null;
+
+    this.canvas.addEventListener("pointerdown", (ev) => {
+      sound.init();
+      if (!this.state || this.state.status !== "playing") return;
+
+      const rect = this.canvas.getBoundingClientRect();
+      const px = ev.clientX - rect.left;
+      const py = ev.clientY - rect.top;
+      const hit = this.renderer.hitTest(px, py, this.state);
+
+      if (!hit) {
+        dragStart = null;
+        return;
+      }
+
+      if (hit.type === "locked_bay") {
+        this.useExtraBay();
+        return;
+      }
+
+      if (hit.type === "vehicle") {
+        dragStart = { px, py, vehicle: hit.vehicle, triggered: true };
+        this.tryDeployVehicle(hit.vehicle);
+      }
+    });
+
+    this.canvas.addEventListener("pointermove", (ev) => {
+      if (!dragStart || dragStart.triggered) return;
+      const rect = this.canvas.getBoundingClientRect();
+      const dx = ev.clientX - rect.left - dragStart.px;
+      const dy = ev.clientY - rect.top - dragStart.py;
+      if (Math.hypot(dx, dy) > 10) {
+        dragStart.triggered = true;
+        this.tryDeployVehicle(dragStart.vehicle);
+      }
+    });
+
+    window.addEventListener("pointerup", () => {
+      dragStart = null;
+    });
+
+    // Top HUD buttons
+    document.getElementById("btn-start-game").addEventListener("click", () => {
       sound.init();
       sound.playPowerup();
       this.modalStart.classList.add("hidden");
       this.state.status = "playing";
     });
 
-    document.getElementById("btn-restart").addEventListener("click", () => {
-      sound.playDeploy();
-      this.loadLevel(this.currentLevelNum, false);
+    document.getElementById("btn-levels").addEventListener("click", () => this.openLevelsModal());
+    document.getElementById("btn-stage-capsule").addEventListener("click", () => this.openLevelsModal());
+    document.getElementById("btn-close-levels").addEventListener("click", () => {
+      this.modalLevels.classList.add("hidden");
     });
 
     document.getElementById("btn-sound").addEventListener("click", () => {
       const muted = sound.toggleMute();
       document.getElementById("icon-sound-on").classList.toggle("hidden", muted);
       document.getElementById("icon-sound-off").classList.toggle("hidden", !muted);
-      this.showToast(muted ? "已静音" : "音效已开启");
+      this.showToast(muted ? "音效已关闭" : "音效已开启");
     });
 
-    document.getElementById("btn-levels").addEventListener("click", () => {
-      this.openLevelsModal();
+    document.getElementById("btn-restart").addEventListener("click", () => {
+      sound.playCarMove();
+      this.loadLevel(this.currentLevelNum, false);
     });
 
-    document.getElementById("btn-close-levels").addEventListener("click", () => {
-      this.modalLevels.classList.add("hidden");
+    document.getElementById("btn-cancel-airlift").addEventListener("click", () => {
+      this.state.airliftMode = false;
+      this.updateToolButtons();
     });
 
+    // Power-up Dock
+    document.getElementById("pw-bay").addEventListener("click", () => this.useExtraBay());
+    document.getElementById("pw-airlift").addEventListener("click", () => this.toggleAirlift());
+    document.getElementById("pw-summon").addEventListener("click", () => this.useSummon());
+    document.getElementById("pw-shuffle").addEventListener("click", () => this.useShuffle());
+
+    // Result Modal buttons
     document.getElementById("btn-result-retry").addEventListener("click", () => {
       this.modalResult.classList.add("hidden");
       this.loadLevel(this.currentLevelNum, false);
+    });
+
+    document.getElementById("btn-result-revive").addEventListener("click", () => {
+      this.modalResult.classList.add("hidden");
+      this.emergencyRevive();
     });
 
     document.getElementById("btn-result-next").addEventListener("click", () => {
@@ -98,12 +189,6 @@ class DragonRescueGame {
       const next = this.currentLevelNum < LEVEL_CONFIGS.length ? this.currentLevelNum + 1 : 1;
       this.loadLevel(next, false);
     });
-
-    // Power-ups
-    document.getElementById("pw-slot").addEventListener("click", () => this.useExtraSlot());
-    document.getElementById("pw-airlift").addEventListener("click", () => this.toggleAirlift());
-    document.getElementById("pw-freeze").addEventListener("click", () => this.useFreeze());
-    document.getElementById("pw-shuffle").addEventListener("click", () => this.useShuffle());
   }
 
   loadLevel(levelNum, waitStart = false) {
@@ -113,48 +198,58 @@ class DragonRescueGame {
     this.state = {
       levelNum,
       config: built.config,
-      rows: built.rows,
-      cols: built.cols,
-      grid: built.grid,
-      segments: built.segments,
-      totalSegments: built.totalSegments,
-      destroyedSegments: 0,
-      headProgress: 0.16,
-      maxHeadProgress: 0.16,
-      dockCapacity: 5,
-      dockMaxCapacity: 6,
-      dock: [null, null, null, null, null],
-      projectiles: [],
+      artGrid: built.artGrid,
+      artRows: built.artRows,
+      artCols: built.artCols,
+      columns: built.columns,
+      colSlides: Array(built.artCols).fill(0),
+      totalPassengers: built.totalPassengers,
+      remainingPassengers: built.totalPassengers,
+      clearedPassengers: 0,
+      lotRows: built.lotRows,
+      lotCols: built.lotCols,
+      vehicles: built.vehicles.map((v) => ({
+        ...v,
+        bumpTimer: 0,
+        shakeTimer: 0,
+        spawnAnim: 0
+      })),
+      garages: built.garages,
+      unlockedBays: 5,
+      maxBays: 7,
+      bays: Array(7).fill(null),
+      drivingVehicles: [],
+      runners: [],
       particles: [],
       floatingTexts: [],
       powerups: {
-        slot: 1,
+        bay: 2,
         airlift: 2,
-        freeze: 2,
-        shuffle: 1
+        summon: 2,
+        shuffle: 2
       },
       airliftMode: false,
-      freezeTimer: 0,
-      jamTimer: 0,
+      reviveUsed: false,
+      boardCooldown: 0,
+      scanOffset: 0,
       combo: 0,
       maxCombo: 0,
       comboTimer: 0,
-      shake: 0,
+      jamTimer: 0,
+      elapsed: 0,
       time: 0,
+      shake: 0,
       status: waitStart ? "ready" : "playing"
     };
 
     this.elLevel.textContent = `第 ${built.config.id} 关`;
-    this.elSubtitle.textContent = `${built.config.name} · ${built.config.tag}`;
-    this.elComboBadge.classList.add("hidden");
-    this.elFreezeBanner.classList.add("hidden");
-    this.elDangerVignette.classList.add("hidden");
+    this.elArtName.textContent = built.config.name;
+    this.elComboPill.classList.add("hidden");
+    this.elJamWarning.classList.add("hidden");
 
-    this.renderDock();
-    this.renderBoard();
+    this.renderer.computeLayout(this.state);
     this.updateHUD();
-    this.updatePowerupButtons();
-    this.renderer.resize();
+    this.updateToolButtons();
   }
 
   showToast(msg) {
@@ -166,429 +261,499 @@ class DragonRescueGame {
     }, 1800);
   }
 
-  // Check if cell (r, c) has an unblocked path to the edge in its arrow direction
-  getBlocker(r, c) {
-    const cell = this.state.grid[r][c];
-    if (!cell || cell.type !== "cannon") return null;
-    const deltas = {
-      up: [-1, 0],
-      down: [1, 0],
-      left: [0, -1],
-      right: [0, 1]
-    };
-    const [dr, dc] = deltas[cell.dir];
-    let nr = r + dr;
-    let nc = c + dc;
-    while (nr >= 0 && nr < this.state.rows && nc >= 0 && nc < this.state.cols) {
-      if (this.state.grid[nr][nc]) {
-        return { r: nr, c: nc };
+  // Check if grid cell (r, c) is occupied by any parked vehicle or active garage
+  getCellOccupant(r, c, ignoreVehId = null) {
+    for (const g of this.state.garages) {
+      if (g.queue.length > 0 && g.r === r && g.c === c) {
+        return { type: "garage", target: g };
       }
-      nr += dr;
-      nc += dc;
+    }
+    for (const v of this.state.vehicles) {
+      if (v.id === ignoreVehId) continue;
+      const cells = getVehicleCells(v.r, v.c, v.len, v.dir);
+      if (cells.some((bc) => bc.r === r && bc.c === c)) {
+        return { type: "vehicle", target: v };
+      }
     }
     return null;
   }
 
-  isCannonReady(r, c) {
-    const cell = this.state.grid[r][c];
-    if (!cell || cell.type !== "cannon") return false;
-    if (cell.frozen > 0) return false;
-    return this.getBlocker(r, c) === null;
-  }
-
-  renderDock() {
-    this.elDockSlots.innerHTML = "";
-    const cap = this.state.dockCapacity;
-
-    for (let i = 0; i < this.state.dockMaxCapacity; i++) {
-      const slotEl = document.createElement("div");
-      slotEl.className = "dock-slot";
-      slotEl.dataset.slotIndex = i;
-
-      if (i >= cap) {
-        slotEl.classList.add("locked");
-        slotEl.title = "点击使用「扩槽位」解锁第 6 个阵地";
-        slotEl.innerHTML = `<div class="slot-lock-icon"><span>🔒</span><span>+1</span></div>`;
-        slotEl.addEventListener("click", () => this.useExtraSlot());
-      } else {
-        const cannon = this.state.dock[i];
-        if (cannon) {
-          slotEl.classList.add("occupied");
-          if (cannon.firingPulse > 0) slotEl.classList.add("firing");
-          const theme = COLORS[cannon.color];
-          slotEl.innerHTML = `
-            <div class="dock-cannon ${theme.cssClass}" id="dock-cannon-${i}">
-              <div class="dock-cannon-barrel"></div>
-              <span class="dock-cannon-emblem">${theme.emblem}</span>
-              <span class="dock-cannon-ammo" id="dock-ammo-${i}">${cannon.ammo}</span>
-            </div>
-          `;
-        }
-      }
-      this.elDockSlots.appendChild(slotEl);
+  findBlocker(v) {
+    const ray = getExitRayCells(v.r, v.c, v.len, v.dir, this.state.lotRows, this.state.lotCols);
+    for (const rc of ray) {
+      const occ = this.getCellOccupant(rc.r, rc.c, v.id);
+      if (occ) return { ...occ, cell: rc };
     }
+    return null;
   }
 
-  renderBoard() {
-    const { rows, cols, grid, airliftMode } = this.state;
-    this.elBoardGrid.style.gridTemplateColumns = `repeat(${cols}, 1fr)`;
-    this.elBoardGrid.style.gridTemplateRows = `repeat(${rows}, 1fr)`;
-    this.elBoardGrid.innerHTML = "";
+  tryDeployVehicle(v) {
+    const st = this.state;
+    if (!st.vehicles.includes(v)) return;
 
-    for (let r = 0; r < rows; r++) {
-      for (let c = 0; c < cols; c++) {
-        const wrapper = document.createElement("div");
-        wrapper.className = "grid-cell";
-        wrapper.dataset.r = r;
-        wrapper.dataset.c = c;
-
-        const item = grid[r][c];
-        if (item && item.type === "cannon") {
-          const theme = COLORS[item.color];
-          const ready = this.isCannonReady(r, c);
-          const btn = document.createElement("button");
-          btn.className = `cannon-tile ${theme.cssClass}`;
-          if (item.mystery) btn.classList.add("mystery");
-          if (item.frozen > 0) btn.classList.add("frozen");
-
-          if (airliftMode) {
-            btn.classList.add("airlift-target");
-          } else if (ready) {
-            btn.classList.add("ready");
-          } else {
-            btn.classList.add("blocked");
-          }
-
-          btn.innerHTML = `
-            <span class="cannon-emblem">${item.mystery ? "?" : theme.emblem}</span>
-            <span class="cannon-arrow">${DIR_ARROWS[item.dir]}</span>
-            <span class="cannon-ammo">${item.mystery ? "?" : item.ammo}</span>
-            ${item.frozen > 0 ? `<span class="frozen-badge">❄️${item.frozen}</span>` : ""}
-          `;
-          btn.addEventListener("click", (ev) => this.handleCannonClick(r, c, ev.currentTarget));
-          wrapper.appendChild(btn);
-        } else if (item && item.type === "tunnel") {
-          const div = document.createElement("div");
-          div.className = "tunnel-tile";
-          div.title = `隧道产炮：剩余 ${item.queue.length} 门炮台`;
-          div.innerHTML = `
-            <span class="tunnel-arch">🕳️</span>
-            <span class="tunnel-count">×${item.queue.length}</span>
-          `;
-          wrapper.appendChild(div);
-        }
-
-        this.elBoardGrid.appendChild(wrapper);
+    // Find first free unlocked station bay
+    let freeBay = -1;
+    for (let i = 0; i < st.unlockedBays; i++) {
+      if (st.bays[i] === null) {
+        freeBay = i;
+        break;
       }
     }
-  }
 
-  handleCannonClick(r, c, tileEl) {
-    if (this.state.status !== "playing") return;
-    sound.init();
-
-    const item = this.state.grid[r][c];
-    if (!item || item.type !== "cannon") return;
-
-    const emptySlotIdx = this.state.dock.findIndex((s, idx) => idx < this.state.dockCapacity && s === null);
-    if (emptySlotIdx === -1) {
+    if (freeBay === -1) {
       sound.playBlocked();
-      this.showToast("炮台阵地已满！可使用「扩槽位」急救");
+      v.shakeTimer = 0.24;
+      this.showToast(
+        st.unlockedBays < st.maxBays
+          ? "站台已满！可点击「扩车位」或锁位解锁"
+          : "站台车位已满！请等待乘客上车"
+      );
       return;
     }
 
-    // Airlift mode bypasses blockers & ice!
-    if (this.state.airliftMode) {
-      this.state.powerups.airlift--;
-      this.state.airliftMode = false;
-      item.frozen = 0;
-      item.mystery = false;
-      this.updatePowerupButtons();
-      this.deployCannon(r, c, emptySlotIdx, tileEl);
+    // Helicopter Airlift bypasses blockers & ice!
+    if (st.airliftMode) {
+      st.powerups.airlift--;
+      st.airliftMode = false;
+      v.frozen = 0;
+      v.mystery = false;
+      this.updateToolButtons();
+      this.launchVehicleToBay(v, freeBay, true);
       return;
     }
 
-    if (item.frozen > 0) {
+    // Frozen check
+    if (v.frozen > 0) {
       sound.playBlocked();
-      tileEl.classList.add("shake-blocker");
-      setTimeout(() => tileEl.classList.remove("shake-blocker"), 280);
-      this.showToast(`冰封炮台！再出战 ${item.frozen} 门其他炮台即可解冻`);
+      v.shakeTimer = 0.26;
+      this.showToast(`❄️ 车辆冰封中！再驶出 ${v.frozen} 辆其他车即可破冰`);
       return;
     }
 
-    const blocker = this.getBlocker(r, c);
+    // Blocker check along exit direction
+    const blocker = this.findBlocker(v);
     if (blocker) {
       sound.playBlocked();
-      const bumpCls = `bump-${item.dir}`;
-      tileEl.classList.add(bumpCls);
-      setTimeout(() => tileEl.classList.remove(bumpCls), 240);
-
-      const blockerCell = this.elBoardGrid.querySelector(
-        `.grid-cell[data-r="${blocker.r}"][data-c="${blocker.c}"] > *`
-      );
-      if (blockerCell) {
-        blockerCell.classList.add("shake-blocker");
-        setTimeout(() => blockerCell.classList.remove("shake-blocker"), 280);
+      v.bumpTimer = 0.24;
+      if (blocker.type === "vehicle") {
+        blocker.target.shakeTimer = 0.26;
       }
+      // Spawn subtle bump spark at contact point
+      const L = this.renderer.layout;
+      const bx = L.gridLeft + (blocker.cell.c + 0.5) * L.cellPx;
+      const by = L.gridTop + (blocker.cell.r + 0.5) * L.cellPx;
+      this.spawnBurst(bx, by, "#ffffff", 6);
       return;
     }
 
-    this.deployCannon(r, c, emptySlotIdx, tileEl);
+    this.launchVehicleToBay(v, freeBay, false);
   }
 
-  deployCannon(r, c, slotIdx, tileEl) {
-    const item = this.state.grid[r][c];
-    const fromRect = tileEl.getBoundingClientRect();
-    const targetSlotEl = this.elDockSlots.querySelector(`.dock-slot[data-slot-index="${slotIdx}"]`);
-    const toRect = targetSlotEl ? targetSlotEl.getBoundingClientRect() : null;
+  launchVehicleToBay(v, bayIndex, isAirlift = false) {
+    const st = this.state;
+    const pose = this.renderer.getVehicleWorldPose(v);
+    const vacatedCells = getVehicleCells(v.r, v.c, v.len, v.dir);
 
-    // Remove from grid
-    this.state.grid[r][c] = null;
-    item.mystery = false;
+    // Remove vehicle from parking lot immediately so rapid tapping works seamlessly
+    const idx = st.vehicles.indexOf(v);
+    if (idx !== -1) st.vehicles.splice(idx, 1);
 
-    // Reveal orthogonally adjacent mystery cannons
-    const dirs = [[-1, 0], [1, 0], [0, -1], [0, 1]];
-    let revealedAny = false;
-    for (const [dr, dc] of dirs) {
-      const nr = r + dr;
-      const nc = c + dc;
-      const neighbor = this.state.grid[nr]?.[nc];
-      if (neighbor && neighbor.type === "cannon" && neighbor.mystery) {
-        neighbor.mystery = false;
-        revealedAny = true;
+    v.mystery = false;
+    st.jamTimer = 0;
+
+    // Reserve station bay
+    st.bays[bayIndex] = {
+      id: v.id,
+      color: v.color,
+      seats: v.seats,
+      maxSeats: v.maxSeats,
+      len: v.len,
+      arrived: false,
+      incoming: 0,
+      bounce: 0
+    };
+
+    // Reveal adjacent Mystery (?) vehicles
+    let revealed = false;
+    for (const other of st.vehicles) {
+      if (!other.mystery) continue;
+      const oCells = getVehicleCells(other.r, other.c, other.len, other.dir);
+      const isAdj = oCells.some((oc) =>
+        vacatedCells.some((vc) => Math.abs(oc.r - vc.r) + Math.abs(oc.c - vc.c) === 1)
+      );
+      if (isAdj) {
+        other.mystery = false;
+        revealed = true;
+        const op = this.renderer.getVehicleWorldPose(other);
+        this.spawnBurst(op.x, op.y, PALETTE[other.color].roof, 10);
       }
     }
+    if (revealed) sound.playReveal();
 
-    // Thaw all frozen cannons on board by 1
-    for (let rr = 0; rr < this.state.rows; rr++) {
-      for (let cc = 0; cc < this.state.cols; cc++) {
-        const cell = this.state.grid[rr][cc];
-        if (cell && cell.type === "cannon" && cell.frozen > 0) {
-          cell.frozen--;
+    // Thaw Frozen vehicles by 1
+    let shattered = false;
+    for (const other of st.vehicles) {
+      if (other.frozen > 0) {
+        other.frozen--;
+        if (other.frozen === 0) {
+          shattered = true;
+          const op = this.renderer.getVehicleWorldPose(other);
+          this.spawnBurst(op.x, op.y, "#9beeff", 12);
         }
       }
     }
+    if (shattered) sound.playIceShatter();
 
-    // Trigger tunnel spawn if cell above tunnel just emptied
-    this.processTunnels();
+    // Roll out queued vehicles from Underground Garages if spawn cell is free
+    this.pumpGarages();
 
-    // Place cannon in dock slot
-    this.state.dock[slotIdx] = {
-      id: item.id,
-      color: item.color,
-      ammo: item.ammo,
-      maxAmmo: item.maxAmmo,
-      cooldown: 0.16,
-      firingPulse: 0
-    };
-    this.state.jamTimer = 0;
+    // Create driving animation along perimeter road (or direct flight if airlift)
+    const bay = this.renderer.layout.bays[bayIndex];
+    const waypoints = isAirlift
+      ? [
+          { x: pose.x, y: pose.y },
+          { x: bay.x, y: bay.y }
+        ]
+      : this.renderer.buildDrivePath(v, bayIndex);
 
-    sound.playDeploy();
-    if (revealedAny) sound.playReveal();
+    st.drivingVehicles.push({
+      mode: "to_bay",
+      bayIndex,
+      color: v.color,
+      len: v.len,
+      mystery: false,
+      frozen: 0,
+      x: pose.x,
+      y: pose.y,
+      angle: pose.angle,
+      widthPx: pose.widthPx,
+      lengthPx: pose.lengthPx,
+      targetWidthPx: bay.w * 0.86,
+      targetLengthPx: bay.l * 0.9,
+      waypoints,
+      wpIndex: 1,
+      speed: isAirlift ? 1320 : 1080
+    });
 
-    // Visual flying animation
-    if (toRect) {
-      this.spawnFlyingCannon(item, fromRect, toRect);
-    }
-
-    this.renderBoard();
-    this.renderDock();
+    sound.playCarMove();
+    if (isAirlift) sound.playPowerup();
   }
 
-  processTunnels() {
-    for (let r = 0; r < this.state.rows; r++) {
-      for (let c = 0; c < this.state.cols; c++) {
-        const cell = this.state.grid[r][c];
-        if (cell && cell.type === "tunnel" && cell.queue.length > 0) {
-          const targetR = r - 1;
-          if (targetR >= 0 && this.state.grid[targetR][c] === null) {
-            const spawned = cell.queue.shift();
-            this.state.grid[targetR][c] = {
-              type: "cannon",
-              ...spawned,
-              dir: "up",
-              mystery: false,
-              frozen: 0
-            };
-            if (cell.queue.length === 0) {
-              this.state.grid[r][c] = null;
+  pumpGarages() {
+    const st = this.state;
+    for (const g of st.garages) {
+      if (g.queue.length > 0 && !this.getCellOccupant(g.spawnR, g.spawnC)) {
+        const next = g.queue.shift();
+        st.vehicles.push({
+          ...next,
+          r: g.spawnR,
+          c: g.spawnC,
+          bumpTimer: 0,
+          shakeTimer: 0,
+          spawnAnim: 1
+        });
+      }
+    }
+  }
+
+  spawnBurst(x, y, color, count = 8) {
+    for (let i = 0; i < count; i++) {
+      const ang = (Math.PI * 2 * i) / count + Math.random() * 0.5;
+      const spd = 45 + Math.random() * 95;
+      this.state.particles.push({
+        x,
+        y,
+        vx: Math.cos(ang) * spd,
+        vy: Math.sin(ang) * spd - 18,
+        r: 2.2 + Math.random() * 2.4,
+        color,
+        life: 0.32 + Math.random() * 0.18,
+        maxLife: 0.5
+      });
+    }
+  }
+
+  // Power-up 1: Unlock Extra Station Bay (up to 7)
+  useExtraBay() {
+    const st = this.state;
+    if (st.status !== "playing") return;
+    if (st.unlockedBays >= st.maxBays) {
+      this.showToast("全部 7 个站台车位均已解锁！");
+      return;
+    }
+    if (st.powerups.bay <= 0) {
+      this.showToast("本关「扩车位」次数已用完");
+      return;
+    }
+    const bayIdx = st.unlockedBays;
+    st.powerups.bay--;
+    st.unlockedBays++;
+    st.jamTimer = 0;
+
+    const bay = this.renderer.layout.bays[bayIdx];
+    this.spawnBurst(bay.x, bay.y, "#ffe059", 14);
+    sound.playPowerup();
+    this.updateToolButtons();
+    this.showToast(`🅿️ 已解锁第 ${st.unlockedBays} 个站台车位！`);
+  }
+
+  // Power-up 2: Helicopter Airlift any vehicle
+  toggleAirlift() {
+    const st = this.state;
+    if (st.status !== "playing") return;
+    if (st.powerups.airlift <= 0) {
+      this.showToast("本关「直升挪车」次数已用完");
+      return;
+    }
+    st.airliftMode = !st.airliftMode;
+    sound.playPowerup();
+    this.updateToolButtons();
+  }
+
+  // Power-up 3: Summon matching passengers from anywhere in the pattern directly onto parked buses!
+  useSummon() {
+    const st = this.state;
+    if (st.status !== "playing") return;
+    if (st.powerups.summon <= 0) {
+      this.showToast("本关「乘客召集」次数已用完");
+      return;
+    }
+
+    const activeBuses = st.bays
+      .map((b, idx) => ({ b, idx }))
+      .filter(({ b }) => b && b.arrived && b.seats - b.incoming > 0);
+
+    if (activeBuses.length === 0) {
+      this.showToast("请先让车辆驶入站台，再召集同色乘客上车！");
+      return;
+    }
+
+    let summoned = 0;
+    const maxSummon = 16;
+    const L = this.renderer.layout;
+
+    for (const { b, idx } of activeBuses) {
+      while (b.seats - b.incoming > 0 && summoned < maxSummon) {
+        // Search from bottom (front) to top across all columns for matching passenger
+        let foundCol = -1;
+        let foundRow = -1;
+        for (let dist = 0; dist < st.artRows + 4 && foundCol === -1; dist++) {
+          for (let c = 0; c < st.artCols; c++) {
+            const stack = st.columns[c];
+            const rIdx = stack.length - 1 - dist;
+            if (rIdx >= 0 && stack[rIdx].color === b.color) {
+              foundCol = c;
+              foundRow = rIdx;
+              break;
             }
           }
         }
-      }
-    }
-  }
+        if (foundCol === -1) break;
 
-  spawnFlyingCannon(item, fromRect, toRect) {
-    const theme = COLORS[item.color];
-    const ghost = document.createElement("div");
-    ghost.className = `flying-cannon ${theme.cssClass}`;
-    ghost.style.left = `${fromRect.left}px`;
-    ghost.style.top = `${fromRect.top}px`;
-    ghost.style.width = `${fromRect.width}px`;
-    ghost.style.height = `${fromRect.height}px`;
-    ghost.innerHTML = `<span>${theme.emblem}</span><span>${item.ammo}</span>`;
-    this.elFxLayer.appendChild(ghost);
-
-    requestAnimationFrame(() => {
-      const dx = toRect.left + toRect.width / 2 - (fromRect.left + fromRect.width / 2);
-      const dy = toRect.top + toRect.height / 2 - (fromRect.top + fromRect.height / 2);
-      ghost.style.transform = `translate(${dx}px, ${dy}px) scale(0.82)`;
-      ghost.style.opacity = "0.2";
-    });
-
-    setTimeout(() => ghost.remove(), 250);
-  }
-
-  // Power-ups
-  useExtraSlot() {
-    if (this.state.status !== "playing") return;
-    if (this.state.dockCapacity >= this.state.dockMaxCapacity) {
-      this.showToast("已达到最大 6 个阵地槽位");
-      return;
-    }
-    if (this.state.powerups.slot <= 0) {
-      this.showToast("本关「扩槽位」次数已用完");
-      return;
-    }
-    this.state.powerups.slot--;
-    this.state.dockCapacity = this.state.dockMaxCapacity;
-    this.state.dock.push(null);
-    this.state.jamTimer = 0;
-    sound.playPowerup();
-    this.renderDock();
-    this.updatePowerupButtons();
-    this.showToast("✨ 成功解锁第 6 个炮台槽位！");
-  }
-
-  toggleAirlift() {
-    if (this.state.status !== "playing") return;
-    if (this.state.powerups.airlift <= 0) {
-      this.showToast("本关「任意出炮」次数已用完");
-      return;
-    }
-    this.state.airliftMode = !this.state.airliftMode;
-    sound.playPowerup();
-    this.renderBoard();
-    this.updatePowerupButtons();
-    if (this.state.airliftMode) {
-      this.showToast("🧲 点击下方任意炮台，无视阻挡与冰封直接出战！");
-    }
-  }
-
-  useFreeze() {
-    if (this.state.status !== "playing") return;
-    if (this.state.powerups.freeze <= 0) {
-      this.showToast("本关「冰冻巨龙」次数已用完");
-      return;
-    }
-    this.state.powerups.freeze--;
-    this.state.freezeTimer = 6.0;
-    sound.playFreeze();
-    this.updatePowerupButtons();
-    this.showToast("❄️ 巨龙已冻结 6 秒！");
-  }
-
-  useShuffle() {
-    if (this.state.status !== "playing") return;
-    if (this.state.powerups.shuffle <= 0) {
-      this.showToast("本关「阵型洗牌」次数已用完");
-      return;
-    }
-    const coords = [];
-    const cannons = [];
-    for (let r = 0; r < this.state.rows; r++) {
-      for (let c = 0; c < this.state.cols; c++) {
-        const cell = this.state.grid[r][c];
-        if (cell && cell.type === "cannon") {
-          coords.push({ r, c });
-          cannons.push(cell);
+        const stack = st.columns[foundCol];
+        const distFromFront = stack.length - 1 - foundRow;
+        const p = stack.splice(foundRow, 1)[0];
+        if (distFromFront === 0) {
+          st.colSlides[foundCol] = Math.min(2.5, (st.colSlides[foundCol] || 0) + 1);
         }
+
+        const sx = L.artStartX + (foundCol + 0.5) * L.pCell;
+        const sy = Math.max(14, L.curbY - (distFromFront + 0.5) * (L.pCell * 0.94));
+        const bay = L.bays[idx];
+        const tx = bay.x - 4;
+        const ty = bay.y - bay.l * 0.25;
+
+        b.incoming++;
+        summoned++;
+        st.runners.push({
+          color: p.color,
+          bayIndex: idx,
+          sx,
+          sy,
+          cx: (sx + tx) / 2 + (Math.random() - 0.5) * 32,
+          cy: Math.min(sy, ty) - 24,
+          tx,
+          ty,
+          t: -summoned * 0.025,
+          duration: 0.28
+        });
       }
     }
-    if (cannons.length < 2) return;
 
-    this.state.powerups.shuffle--;
-    // Shuffle colors/ammo & reveal mystery cannons, putting a front-color cannon on top
-    for (let i = cannons.length - 1; i > 0; i--) {
-      const j = Math.floor(Math.random() * (i + 1));
-      [cannons[i], cannons[j]] = [cannons[j], cannons[i]];
-    }
-    const frontColor = this.state.segments[0]?.color;
-    if (frontColor) {
-      const idx = cannons.findIndex((x) => x.color === frontColor);
-      if (idx > 0) [cannons[0], cannons[idx]] = [cannons[idx], cannons[0]];
+    if (summoned === 0) {
+      this.showToast("当前站台车辆暂无更多同色乘客可召集");
+      return;
     }
 
-    coords.forEach((pos, idx) => {
-      const item = cannons[idx];
-      item.mystery = false;
-      item.frozen = 0;
-      if (pos.r === 0) item.dir = "up";
-      this.state.grid[pos.r][pos.c] = item;
-    });
-
+    st.powerups.summon--;
+    st.jamTimer = 0;
     sound.playPowerup();
-    this.renderBoard();
-    this.updatePowerupButtons();
-    this.showToast("🔀 阵型已洗牌并破除盲盒与冰封！");
+    this.updateToolButtons();
+    this.showToast(`📣 成功召集 ${summoned} 名同色乘客直奔站台！`);
   }
 
-  updatePowerupButtons() {
-    const pw = this.state.powerups;
-    document.getElementById("pw-slot-count").textContent = pw.slot;
+  // Power-up 4: Repaint & unfreeze lot vehicles prioritizing front-curb colors while preserving 100% seat balance
+  useShuffle() {
+    const st = this.state;
+    if (st.status !== "playing") return;
+    if (st.powerups.shuffle <= 0) {
+      this.showToast("本关「车场洗牌」次数已用完");
+      return;
+    }
+    if (st.vehicles.length === 0) {
+      this.showToast("停车场已无车辆需要洗牌");
+      return;
+    }
+
+    // Group remaining lot + garage vehicles by exact seat capacity so swapping colors NEVER breaks seat conservation!
+    const allRefs = [];
+    for (const v of st.vehicles) {
+      v.mystery = false;
+      v.frozen = 0;
+      v.spawnAnim = 0.6;
+      allRefs.push({ ref: v, unblocked: this.findBlocker(v) === null });
+    }
+    for (const g of st.garages) {
+      for (const q of g.queue) {
+        allRefs.push({ ref: q, unblocked: false });
+      }
+    }
+
+    // Score colors currently exposed at the front curb
+    const frontPriority = {};
+    for (const col of st.columns) {
+      if (col.length >= 1) {
+        const c0 = col[col.length - 1].color;
+        frontPriority[c0] = (frontPriority[c0] || 0) + 10;
+      }
+      if (col.length >= 2) {
+        const c1 = col[col.length - 2].color;
+        frontPriority[c1] = (frontPriority[c1] || 0) + 3;
+      }
+    }
+
+    // Within each identical-seat-count bucket, put high-priority front-curb colors onto unblocked vehicles!
+    const bySeats = new Map();
+    for (const item of allRefs) {
+      const s = item.ref.seats;
+      if (!bySeats.has(s)) bySeats.set(s, []);
+      bySeats.get(s).push(item);
+    }
+
+    for (const group of bySeats.values()) {
+      const colors = group.map((g) => g.ref.color);
+      // Sort colors descending by front-curb priority (with slight randomness)
+      colors.sort(
+        (a, b) =>
+          (frontPriority[b] || 0) - (frontPriority[a] || 0) + (Math.random() - 0.5) * 3
+      );
+      // Sort vehicle slots so unblocked outer vehicles receive the highest-priority front colors!
+      group.sort((a, b) => Number(b.unblocked) - Number(a.unblocked));
+      group.forEach((item, i) => {
+        item.ref.color = colors[i];
+      });
+    }
+
+    st.powerups.shuffle--;
+    st.jamTimer = 0;
+    sound.playPowerup();
+    for (const v of st.vehicles) {
+      const pose = this.renderer.getVehicleWorldPose(v);
+      this.spawnBurst(pose.x, pose.y, PALETTE[v.color].roof, 5);
+    }
+    this.updateToolButtons();
+    this.showToast("🔀 车场已重新调配颜色并解除全部冰封与盲盒！");
+  }
+
+  // 1-chance Emergency Relief when bays jam
+  emergencyRevive() {
+    const st = this.state;
+    st.reviveUsed = true;
+    st.status = "playing";
+    st.jamTimer = 0;
+
+    if (st.unlockedBays < st.maxBays) {
+      st.unlockedBays++;
+    }
+
+    // Force-fill & depart the leftmost occupied bay bus by pulling its matching passengers from anywhere in the pattern!
+    const L = this.renderer.layout;
+    for (let idx = 0; idx < st.unlockedBays; idx++) {
+      const b = st.bays[idx];
+      if (!b || !b.arrived) continue;
+      while (b.seats - b.incoming > 0) {
+        let foundCol = -1;
+        let foundRow = -1;
+        for (let c = 0; c < st.artCols && foundCol === -1; c++) {
+          const stack = st.columns[c];
+          for (let r = stack.length - 1; r >= 0; r--) {
+            if (stack[r].color === b.color) {
+              foundCol = c;
+              foundRow = r;
+              break;
+            }
+          }
+        }
+        if (foundCol === -1) break;
+        const p = st.columns[foundCol].splice(foundRow, 1)[0];
+        const sx = L.artStartX + (foundCol + 0.5) * L.pCell;
+        const sy = L.curbY - 12;
+        const bay = L.bays[idx];
+        b.incoming++;
+        st.runners.push({
+          color: p.color,
+          bayIndex: idx,
+          sx,
+          sy,
+          cx: (sx + bay.x) / 2,
+          cy: sy - 20,
+          tx: bay.x - 4,
+          ty: bay.y - bay.l * 0.25,
+          t: 0,
+          duration: 0.24
+        });
+      }
+      break;
+    }
+
+    sound.playPowerup();
+    this.updateToolButtons();
+    this.showToast("✨ 已紧急疏通站台并扩容车位，继续闯关！");
+  }
+
+  updateToolButtons() {
+    const st = this.state;
+    const pw = st.powerups;
+    document.getElementById("pw-bay-count").textContent = pw.bay;
     document.getElementById("pw-airlift-count").textContent = pw.airlift;
-    document.getElementById("pw-freeze-count").textContent = pw.freeze;
+    document.getElementById("pw-summon-count").textContent = pw.summon;
     document.getElementById("pw-shuffle-count").textContent = pw.shuffle;
 
-    document.getElementById("pw-slot").disabled =
-      pw.slot <= 0 || this.state.dockCapacity >= this.state.dockMaxCapacity;
-    document.getElementById("pw-airlift").disabled = pw.airlift <= 0;
-    document.getElementById("pw-airlift").classList.toggle("active", this.state.airliftMode);
-    document.getElementById("pw-freeze").disabled = pw.freeze <= 0;
-    document.getElementById("pw-shuffle").disabled = pw.shuffle <= 0;
+    document.getElementById("pw-bay").disabled =
+      pw.bay <= 0 || st.unlockedBays >= st.maxBays;
+    document.getElementById("pw-airlift").disabled =
+      pw.airlift <= 0 || st.vehicles.length === 0;
+    document.getElementById("pw-airlift").classList.toggle("active", st.airliftMode);
+    document.getElementById("pw-summon").disabled = pw.summon <= 0;
+    document.getElementById("pw-shuffle").disabled =
+      pw.shuffle <= 0 || st.vehicles.length === 0;
 
-    if (this.state.airliftMode) {
-      this.elDockTip.textContent = "🧲 请选择任意炮台空降出战";
-      this.elDockTip.className = "dock-tip airlift-active";
-    } else {
-      const occupied = this.state.dock.filter((x, i) => i < this.state.dockCapacity && x !== null).length;
-      if (occupied >= this.state.dockCapacity) {
-        this.elDockTip.textContent = "⚠️ 阵地已满，注意颜色匹配！";
-        this.elDockTip.className = "dock-tip warn";
-      } else {
-        this.elDockTip.textContent = "点击下方无遮挡炮台出战";
-        this.elDockTip.className = "dock-tip";
-      }
-    }
+    this.elModeBanner.classList.toggle("hidden", !st.airliftMode);
   }
 
   updateHUD() {
-    const remain = this.state.segments.length;
-    const total = this.state.totalSegments;
-    this.elScales.textContent = `${remain} / ${total}`;
-    const pct = total > 0 ? ((total - remain) / total) * 100 : 100;
-    this.elProgressFill.style.width = `${pct.toFixed(1)}%`;
-
-    if (remain > 0) {
-      const frontColor = this.state.segments[0].color;
-      let runHits = 0;
-      for (const seg of this.state.segments) {
-        if (seg.color !== frontColor) break;
-        runHits += seg.hp;
-      }
-      const theme = COLORS[frontColor];
-      this.elNextSwatch.style.background = theme.fill;
-      this.elNextSwatch.style.color = theme.fill;
-      this.elNextCount.textContent = `×${runHits}`;
-    } else {
-      this.elNextCount.textContent = "✓";
-    }
+    const st = this.state;
+    const pct =
+      st.totalPassengers > 0
+        ? Math.round((st.clearedPassengers / st.totalPassengers) * 100)
+        : 100;
+    this.elProgressFill.style.width = `${pct}%`;
+    this.elProgressPct.textContent = `${pct}%`;
   }
 
   loop(ts) {
-    const dt = Math.min(0.05, this.lastFrame ? (ts - this.lastFrame) / 1000 : 0.016);
-    this.lastFrame = ts;
+    const dt = Math.min(0.05, this.lastTs ? (ts - this.lastTs) / 1000 : 0.016);
+    this.lastTs = ts;
 
     if (this.state) {
       this.update(dt);
@@ -601,291 +766,335 @@ class DragonRescueGame {
   update(dt) {
     const st = this.state;
     st.time += dt;
-    if (st.shake > 0) st.shake = Math.max(0, st.shake - dt * 22);
+    if (st.shake > 0) st.shake = Math.max(0, st.shake - dt * 18);
 
-    // Update particles & floating texts even after game ends
+    // Smooth column forward-slide decay
+    for (let c = 0; c < st.colSlides.length; c++) {
+      if (st.colSlides[c] > 0.001) {
+        st.colSlides[c] *= Math.exp(-15 * dt);
+        if (st.colSlides[c] < 0.005) st.colSlides[c] = 0;
+      }
+    }
+
+    // Vehicle timers
+    for (const v of st.vehicles) {
+      if (v.bumpTimer > 0) v.bumpTimer = Math.max(0, v.bumpTimer - dt);
+      if (v.shakeTimer > 0) v.shakeTimer = Math.max(0, v.shakeTimer - dt);
+      if (v.spawnAnim > 0) v.spawnAnim = Math.max(0, v.spawnAnim - dt * 5);
+    }
+
+    // Bay bounce decay
+    for (const b of st.bays) {
+      if (b && b.bounce > 0) {
+        b.bounce = Math.max(0, b.bounce - dt * 6);
+      }
+    }
+
+    // Particles & floating texts
     for (let i = st.particles.length - 1; i >= 0; i--) {
-      const p = st.particles[i];
-      p.x += p.vx * dt;
-      p.y += p.vy * dt;
-      p.vy += 120 * dt;
-      p.life -= dt;
-      if (p.life <= 0) st.particles.splice(i, 1);
+      const pt = st.particles[i];
+      pt.x += pt.vx * dt;
+      pt.y += pt.vy * dt;
+      pt.vy += 150 * dt;
+      pt.life -= dt;
+      if (pt.life <= 0) st.particles.splice(i, 1);
     }
     for (let i = st.floatingTexts.length - 1; i >= 0; i--) {
       const ft = st.floatingTexts[i];
-      ft.y -= 32 * dt;
+      ft.y -= 30 * dt;
       ft.life -= dt;
       if (ft.life <= 0) st.floatingTexts.splice(i, 1);
     }
 
-    // Segment hit flash decay
-    for (const seg of st.segments) {
-      if (seg.hitFlash > 0) seg.hitFlash = Math.max(0, seg.hitFlash - dt * 6);
-    }
-
     if (st.status !== "playing") return;
-
-    // Freeze timer
-    if (st.freezeTimer > 0) {
-      st.freezeTimer = Math.max(0, st.freezeTimer - dt);
-      this.elFreezeBanner.classList.remove("hidden");
-      this.elFreezeTimer.textContent = `${st.freezeTimer.toFixed(1)}s`;
-    } else {
-      this.elFreezeBanner.classList.add("hidden");
-    }
+    st.elapsed += dt;
 
     // Combo decay
     if (st.comboTimer > 0) {
       st.comboTimer -= dt;
       if (st.comboTimer <= 0) {
         st.combo = 0;
-        this.elComboBadge.classList.add("hidden");
+        this.elComboPill.classList.add("hidden");
       }
     }
 
-    // Advance Dragon along track
-    if (st.segments.length > 0 && st.freezeTimer <= 0) {
-      st.headProgress += st.config.dragonSpeed * dt;
-      if (st.headProgress > st.maxHeadProgress) {
-        st.maxHeadProgress = st.headProgress;
+    this.updateDrivingVehicles(dt);
+    this.updateBoarding(dt);
+    this.updateRunners(dt);
+    this.checkWinOrJam(dt);
+  }
+
+  updateDrivingVehicles(dt) {
+    const st = this.state;
+    for (let i = st.drivingVehicles.length - 1; i >= 0; i--) {
+      const mv = st.drivingVehicles[i];
+      let remStep = mv.speed * dt;
+
+      while (remStep > 0 && mv.wpIndex < mv.waypoints.length) {
+        const target = mv.waypoints[mv.wpIndex];
+        const dx = target.x - mv.x;
+        const dy = target.y - mv.y;
+        const dist = Math.hypot(dx, dy);
+
+        if (dist > 0.5) {
+          const desiredAngle =
+            mv.mode === "to_bay" && mv.wpIndex === mv.waypoints.length - 1 && dist < 24
+              ? BAY_PARK_ANGLE
+              : Math.atan2(dy, dx);
+          mv.angle = lerpAngle(mv.angle, desiredAngle, dt * 26);
+        }
+
+        // Smoothly morph dimensions toward bay scale on final approach
+        if (mv.mode === "to_bay" && mv.wpIndex === mv.waypoints.length - 1) {
+          mv.widthPx += (mv.targetWidthPx - mv.widthPx) * Math.min(1, dt * 16);
+          mv.lengthPx += (mv.targetLengthPx - mv.lengthPx) * Math.min(1, dt * 16);
+        }
+
+        if (dist <= remStep) {
+          mv.x = target.x;
+          mv.y = target.y;
+          remStep -= dist;
+          mv.wpIndex++;
+        } else {
+          mv.x += (dx / dist) * remStep;
+          mv.y += (dy / dist) * remStep;
+          remStep = 0;
+        }
+      }
+
+      // Subtle white exhaust puff while driving
+      if (Math.random() < 0.35) {
+        st.particles.push({
+          x: mv.x - Math.cos(mv.angle) * (mv.lengthPx * 0.45),
+          y: mv.y - Math.sin(mv.angle) * (mv.lengthPx * 0.45),
+          vx: (Math.random() - 0.5) * 18,
+          vy: -12 - Math.random() * 14,
+          r: 2.2 + Math.random() * 1.8,
+          color: "rgba(255, 255, 255, 0.7)",
+          life: 0.22,
+          maxLife: 0.22
+        });
+      }
+
+      if (mv.wpIndex >= mv.waypoints.length) {
+        if (mv.mode === "to_bay") {
+          const baySlot = st.bays[mv.bayIndex];
+          if (baySlot) {
+            baySlot.arrived = true;
+            baySlot.bounce = 1;
+            sound.playPark();
+          }
+          this.updateToolButtons();
+        }
+        st.drivingVehicles.splice(i, 1);
+      }
+    }
+  }
+
+  updateBoarding(dt) {
+    const st = this.state;
+    st.boardCooldown -= dt;
+    if (st.boardCooldown > 0) return;
+
+    const L = this.renderer.layout;
+    let launchedThisTick = 0;
+
+    // Round-robin scan across columns so front-row passengers run in naturally from all sides!
+    for (let step = 0; step < st.artCols; step++) {
+      const c = (st.scanOffset + step) % st.artCols;
+      const stack = st.columns[c];
+      if (stack.length === 0) continue;
+
+      const frontPass = stack[stack.length - 1];
+
+      // Find leftmost arrived bus matching frontPass.color with unreserved seats
+      let matchBayIdx = -1;
+      for (let b = 0; b < st.unlockedBays; b++) {
+        const bus = st.bays[b];
+        if (bus && bus.arrived && bus.color === frontPass.color && bus.seats - bus.incoming > 0) {
+          matchBayIdx = b;
+          break;
+        }
+      }
+
+      if (matchBayIdx !== -1) {
+        stack.pop();
+        st.colSlides[c] = Math.min(2.5, (st.colSlides[c] || 0) + 1);
+        const bus = st.bays[matchBayIdx];
+        bus.incoming++;
+
+        const sx = L.artStartX + (c + 0.5) * L.pCell;
+        const sy = L.curbY - L.pCell * 0.3;
+        const bay = L.bays[matchBayIdx];
+        const tx = bay.x - 4;
+        const ty = bay.y - bay.l * 0.25;
+
+        st.runners.push({
+          color: frontPass.color,
+          bayIndex: matchBayIdx,
+          sx,
+          sy,
+          cx: (sx + tx) / 2 + (sx < tx ? -10 : 10),
+          cy: (sy + ty) / 2 - 12,
+          tx,
+          ty,
+          t: 0,
+          duration: 0.25
+        });
+
+        launchedThisTick++;
+        if (launchedThisTick >= 2) {
+          st.scanOffset = (c + 1) % st.artCols;
+          break;
+        }
       }
     }
 
-    // Danger vignette
-    const inDanger = st.headProgress > 0.72;
-    this.elDangerVignette.classList.toggle("hidden", !inDanger);
+    if (launchedThisTick > 0) {
+      st.boardCooldown = 0.052;
+    }
+  }
 
-    // Check Defeat: Dragon reached Princess
-    if (st.headProgress >= 0.985 && st.segments.length > 0) {
-      this.endGame(false, "恶龙突破了防线，公主被抓走了！");
+  updateRunners(dt) {
+    const st = this.state;
+    const L = this.renderer.layout;
+
+    for (let i = st.runners.length - 1; i >= 0; i--) {
+      const r = st.runners[i];
+      r.t += dt;
+      if (r.t < r.duration) continue;
+
+      st.runners.splice(i, 1);
+      const bus = st.bays[r.bayIndex];
+      st.remainingPassengers = Math.max(0, st.remainingPassengers - 1);
+      st.clearedPassengers++;
+
+      st.combo++;
+      if (st.combo > st.maxCombo) st.maxCombo = st.combo;
+      st.comboTimer = 1.9;
+      if (st.combo >= 4) {
+        this.elComboPill.textContent = `连消 ×${st.combo}`;
+        this.elComboPill.classList.remove("hidden");
+      }
+
+      sound.playBoard(st.combo);
+      this.spawnBurst(r.tx, r.ty, PALETTE[r.color].roof, 4);
+      this.updateHUD();
+
+      if (bus) {
+        bus.incoming = Math.max(0, bus.incoming - 1);
+        bus.seats = Math.max(0, bus.seats - 1);
+        bus.bounce = 1;
+
+        // Bus is completely full -> cheer & depart right along the highway!
+        if (bus.seats <= 0 && bus.incoming <= 0) {
+          const bay = L.bays[r.bayIndex];
+          st.bays[r.bayIndex] = null;
+          sound.playBusDepart();
+
+          st.floatingTexts.push({
+            x: bay.x,
+            y: bay.y - 18,
+            text: "满载出发!",
+            color: "#ffe45e",
+            life: 0.75,
+            maxLife: 0.75
+          });
+
+          st.drivingVehicles.push({
+            mode: "depart",
+            bayIndex: -1,
+            color: bus.color,
+            len: bus.len,
+            mystery: false,
+            frozen: 0,
+            x: bay.x,
+            y: bay.y,
+            angle: BAY_PARK_ANGLE,
+            widthPx: bay.w * 0.86,
+            lengthPx: bay.l * 0.9,
+            waypoints: [
+              { x: bay.x + 16, y: L.highwayY },
+              { x: L.w + 90, y: L.highwayY }
+            ],
+            wpIndex: 0,
+            speed: 740
+          });
+        }
+      }
+    }
+  }
+
+  checkWinOrJam(dt) {
+    const st = this.state;
+
+    // Victory: all passengers cleared and no runners left!
+    if (st.remainingPassengers <= 0 && st.runners.length === 0) {
+      this.finishGame(true);
       return;
     }
 
-    // Auto-fire from docked cannons
-    this.updateDockFiring(dt);
+    // Check station jam
+    const activeBays = st.bays.slice(0, st.unlockedBays);
+    const allOccupiedAndArrived = activeBays.every((b) => b !== null && b.arrived);
+    const toBayInFlight = st.drivingVehicles.some((mv) => mv.mode === "to_bay");
 
-    // Update projectiles
-    this.updateProjectiles(dt);
-
-    // Check Jam (all dock slots full and no matching cannon can fire)
-    const activeSlots = st.dock.slice(0, st.dockCapacity);
-    const isDockFull = activeSlots.every((c) => c !== null);
-    const frontColor = st.segments[0]?.color;
-    const hasMatch = activeSlots.some((c) => c && c.color === frontColor && c.ammo > 0);
-    if (isDockFull && !hasMatch && st.projectiles.length === 0 && st.segments.length > 0) {
-      st.jamTimer += dt;
-      if (st.jamTimer >= 1.4 && st.powerups.slot <= 0) {
-        this.endGame(false, "炮台阵地被无关颜色占满，无法继续集火！");
-        return;
-      }
-    } else {
+    if (!allOccupiedAndArrived || toBayInFlight || st.runners.length > 0) {
       st.jamTimer = 0;
+      const nearlyFull =
+        activeBays.filter((b) => b !== null).length >= st.unlockedBays - 1 &&
+        st.remainingPassengers > 12;
+      this.elJamWarning.classList.toggle("hidden", !nearlyFull);
+      return;
     }
 
-    // Check Victory
-    if (st.segments.length === 0 && st.projectiles.length === 0) {
-      this.endGame(true);
-    }
-  }
+    // Check if any front-curb passenger can board any parked bus
+    const activeColors = new Set(activeBays.filter((b) => b.seats > 0).map((b) => b.color));
+    const canAnyBoard = st.columns.some(
+      (col) => col.length > 0 && activeColors.has(col[col.length - 1].color)
+    );
 
-  updateDockFiring(dt) {
-    const st = this.state;
-    if (st.segments.length === 0) return;
-
-    const frontColor = st.segments[0].color;
-
-    // Count contiguous front color HP already targeted by in-flight projectiles
-    const targetableIndices = [];
-    for (let i = 0; i < st.segments.length; i++) {
-      if (st.segments[i].color !== frontColor) break;
-      const incoming = st.projectiles.filter((p) => p.targetSegId === st.segments[i].id).length;
-      const remaining = st.segments[i].hp - incoming;
-      for (let k = 0; k < remaining; k++) {
-        targetableIndices.push(i);
-      }
+    if (canAnyBoard) {
+      st.jamTimer = 0;
+      return;
     }
 
-    let targetCursor = 0;
-    let dockChanged = false;
-
-    for (let i = 0; i < st.dockCapacity; i++) {
-      const cannon = st.dock[i];
-      if (!cannon) continue;
-
-      if (cannon.firingPulse > 0) cannon.firingPulse = Math.max(0, cannon.firingPulse - dt);
-      if (cannon.cooldown > 0) cannon.cooldown -= dt;
-
-      if (cannon.ammo <= 0) {
-        st.dock[i] = null;
-        sound.playCannonDone();
-        dockChanged = true;
-        continue;
-      }
-
-      if (cannon.color === frontColor && cannon.cooldown <= 0 && targetCursor < targetableIndices.length) {
-        const segIdx = targetableIndices[targetCursor++];
-        const seg = st.segments[segIdx];
-        const targetPose =
-          this.renderer.getSegmentPose(st.headProgress, segIdx) ||
-          this.renderer.sampleTrack(st.headProgress);
-
-        // Compute projectile start position at bottom edge of canvas aligned with dock slot
-        const startX = ((i + 0.5) / st.dockCapacity) * this.renderer.w;
-        const startY = this.renderer.h - 4;
-
-        st.projectiles.push({
-          x: startX,
-          y: startY,
-          prevX: startX,
-          prevY: startY,
-          targetSegId: seg.id,
-          targetX: targetPose.x,
-          targetY: targetPose.y,
-          color: cannon.color,
-          speed: 560
-        });
-
-        cannon.ammo--;
-        cannon.cooldown = 0.2;
-        cannon.firingPulse = 0.18;
-        sound.playFire();
-
-        // Update ammo text & trigger recoil DOM class smoothly
-        const ammoEl = document.getElementById(`dock-ammo-${i}`);
-        if (ammoEl) ammoEl.textContent = cannon.ammo;
-        const cannonEl = document.getElementById(`dock-cannon-${i}`);
-        if (cannonEl) {
-          cannonEl.classList.remove("recoil");
-          void cannonEl.offsetWidth;
-          cannonEl.classList.add("recoil");
-        }
-
-        if (cannon.ammo <= 0) {
-          // Small delay before clearing slot
-          cannon.cooldown = 0.12;
-        }
-      }
-    }
-
-    if (dockChanged) {
-      this.renderDock();
-      this.updatePowerupButtons();
+    this.elJamWarning.classList.remove("hidden");
+    st.jamTimer += dt;
+    if (st.jamTimer >= 1.25) {
+      this.finishGame(false);
     }
   }
 
-  updateProjectiles(dt) {
-    const st = this.state;
-    for (let i = st.projectiles.length - 1; i >= 0; i--) {
-      const p = st.projectiles[i];
-      const segIdx = st.segments.findIndex((s) => s.id === p.targetSegId);
-      if (segIdx !== -1) {
-        const pose = this.renderer.getSegmentPose(st.headProgress, segIdx);
-        if (pose) {
-          p.targetX = pose.x;
-          p.targetY = pose.y;
-        }
-      }
-
-      p.prevX = p.x;
-      p.prevY = p.y;
-      const dx = p.targetX - p.x;
-      const dy = p.targetY - p.y;
-      const dist = Math.hypot(dx, dy);
-      const step = p.speed * dt;
-
-      if (dist <= step + 8) {
-        this.onProjectileHit(p, segIdx);
-        st.projectiles.splice(i, 1);
-      } else {
-        p.x += (dx / dist) * step;
-        p.y += (dy / dist) * step;
-      }
-    }
-  }
-
-  onProjectileHit(p, segIdx) {
-    const st = this.state;
-    const theme = COLORS[p.color];
-    const targetIdx = segIdx !== -1 ? segIdx : 0;
-    const seg = st.segments[targetIdx];
-
-    // Spawn sparks
-    for (let k = 0; k < 8; k++) {
-      const ang = Math.random() * Math.PI * 2;
-      const spd = 45 + Math.random() * 115;
-      st.particles.push({
-        x: p.targetX,
-        y: p.targetY,
-        vx: Math.cos(ang) * spd,
-        vy: Math.sin(ang) * spd - 20,
-        r: 2 + Math.random() * 2.5,
-        color: k % 2 === 0 ? theme.light : theme.fill,
-        life: 0.35 + Math.random() * 0.2,
-        maxLife: 0.55
-      });
-    }
-
-    if (!seg) return;
-
-    seg.hp--;
-    seg.hitFlash = 1;
-
-    if (seg.hp > 0) {
-      // Armor cracked!
-      sound.playHit(st.combo, true);
-      st.floatingTexts.push({
-        x: p.targetX,
-        y: p.targetY - 10,
-        text: "破甲!",
-        color: "#e2e8f0",
-        life: 0.65,
-        maxLife: 0.65
-      });
-    } else {
-      // Segment shattered!
-      st.segments.splice(targetIdx, 1);
-      st.destroyedSegments++;
-      st.combo++;
-      if (st.combo > st.maxCombo) st.maxCombo = st.combo;
-      st.comboTimer = 2.0;
-
-      // Juicy knockback along track!
-      st.headProgress = Math.max(0.11, st.headProgress - 0.014);
-      st.shake = Math.min(4.5, 1.5 + st.combo * 0.15);
-
-      sound.playHit(st.combo, false);
-
-      if (st.combo >= 3) {
-        this.elComboBadge.classList.remove("hidden");
-        this.elComboText.textContent = `COMBO ×${st.combo}`;
-      }
-
-      if (st.combo % 5 === 0) {
-        st.floatingTexts.push({
-          x: p.targetX,
-          y: p.targetY - 12,
-          text: `连击 ×${st.combo}!`,
-          color: "#ffd166",
-          life: 0.85,
-          maxLife: 0.85
-        });
-      }
-    }
-
-    this.updateHUD();
-  }
-
-  endGame(won, loseReason = "") {
+  finishGame(won) {
     const st = this.state;
     st.status = won ? "won" : "lost";
+    this.elJamWarning.classList.add("hidden");
 
-    const safetyPct = Math.max(0, Math.round((1 - st.maxHeadProgress) * 100));
+    // Draw level artwork preview in Result Modal
+    renderArtThumbnail(document.getElementById("result-art-canvas"), st.config.art);
+
     let stars = 0;
     if (won) {
-      stars = safetyPct >= 42 ? 3 : safetyPct >= 22 ? 2 : 1;
-      const prevStars = this.progress.stars[st.levelNum] || 0;
-      this.progress.stars[st.levelNum] = Math.max(prevStars, stars);
+      // Confetti celebration on canvas!
+      const L = this.renderer.layout;
+      const confettiColors = ["#ff4749", "#ffe042", "#24d658", "#4596ff", "#f55eeb"];
+      for (let k = 0; k < 42; k++) {
+        st.particles.push({
+          x: L.w * (0.2 + Math.random() * 0.6),
+          y: L.h * 0.28,
+          vx: (Math.random() - 0.5) * 260,
+          vy: -80 - Math.random() * 190,
+          r: 3 + Math.random() * 3,
+          color: confettiColors[k % confettiColors.length],
+          life: 0.9 + Math.random() * 0.5,
+          maxLife: 1.4
+        });
+      }
+
+      stars = !st.reviveUsed && st.unlockedBays === 5 ? 3 : !st.reviveUsed ? 2 : 1;
+      const prev = this.progress.stars[st.levelNum] || 0;
+      this.progress.stars[st.levelNum] = Math.max(prev, stars);
       if (st.levelNum >= this.progress.unlocked && st.levelNum < LEVEL_CONFIGS.length) {
         this.progress.unlocked = st.levelNum + 1;
       }
@@ -895,52 +1104,79 @@ class DragonRescueGame {
       sound.playDefeat();
     }
 
-    document.getElementById("result-badge").textContent = won ? "🎉" : "🐉";
     document.getElementById("result-title").textContent = won
       ? st.levelNum === LEVEL_CONFIGS.length
-        ? "全关卡通关！勇者无敌！"
-        : "成功救出公主！"
-      : "营救失败";
+        ? "全图案大满贯！"
+        : "图案消除成功！"
+      : "站台车位已满！";
     document.getElementById("result-desc").textContent = won
-      ? `第 ${st.levelNum} 关「${st.config.name}」已击溃恶龙，公主平安无事！`
-      : loseReason;
+      ? `成功清空第 ${st.levelNum} 关「${st.config.name}」全部 ${st.totalPassengers} 名小人乘客！`
+      : "当前站台停满了与最前排乘客不同色的车辆";
 
-    const starEls = document.querySelectorAll("#result-stars .star");
-    starEls.forEach((el, idx) => el.classList.toggle("lit", idx < stars));
+    document.querySelectorAll("#result-stars .r-star").forEach((el, idx) => {
+      el.classList.toggle("lit", idx < stars);
+    });
 
+    document.getElementById("stat-cleared").textContent = `${st.clearedPassengers}/${st.totalPassengers}`;
     document.getElementById("stat-combo").textContent = `×${st.maxCombo}`;
-    document.getElementById("stat-scales").textContent = `${st.destroyedSegments}/${st.totalSegments}`;
-    document.getElementById("stat-safety").textContent = `${safetyPct}%`;
+    document.getElementById("stat-time").textContent = `${Math.max(1, Math.round(st.elapsed))}s`;
 
+    const btnRevive = document.getElementById("btn-result-revive");
     const btnNext = document.getElementById("btn-result-next");
+
     if (won) {
+      btnRevive.classList.add("hidden");
       btnNext.classList.remove("hidden");
-      btnNext.textContent = st.levelNum < LEVEL_CONFIGS.length ? "下一关" : "再战第 1 关";
+      btnNext.textContent = st.levelNum < LEVEL_CONFIGS.length ? "下一关" : "再玩第 1 关";
     } else {
       btnNext.classList.add("hidden");
+      btnRevive.classList.toggle("hidden", st.reviveUsed);
     }
 
     setTimeout(() => {
       this.modalResult.classList.remove("hidden");
-    }, won ? 450 : 250);
+    }, won ? 420 : 220);
   }
 
   openLevelsModal() {
     const grid = document.getElementById("levels-grid");
     grid.innerHTML = "";
+
     LEVEL_CONFIGS.forEach((cfg) => {
       const unlocked = cfg.id <= this.progress.unlocked;
       const stars = this.progress.stars[cfg.id] || 0;
+
       const btn = document.createElement("button");
-      btn.className = "level-card";
+      btn.className = "lvl-tile";
       if (cfg.id === this.currentLevelNum) btn.classList.add("current");
       if (!unlocked) btn.classList.add("locked");
       btn.disabled = !unlocked;
-      btn.innerHTML = `
-        <span class="level-card-num">${unlocked ? `第 ${cfg.id} 关` : "🔒"}</span>
-        <span class="level-card-name">${cfg.name}</span>
-        <span class="level-card-stars">${"★".repeat(stars)}${"☆".repeat(3 - stars)}</span>
-      `;
+
+      const thumbDiv = document.createElement("div");
+      thumbDiv.className = "lvl-thumb";
+      if (unlocked) {
+        const cvs = document.createElement("canvas");
+        cvs.width = 56;
+        cvs.height = 56;
+        renderArtThumbnail(cvs, cfg.art);
+        thumbDiv.appendChild(cvs);
+      } else {
+        thumbDiv.innerHTML = `<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="#8097b5" stroke-width="2.3" stroke-linecap="round"><rect x="5" y="11" width="14" height="10" rx="3" fill="#c7d6ea"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/></svg>`;
+      }
+
+      const numSpan = document.createElement("span");
+      numSpan.className = "lvl-num";
+      numSpan.textContent = `第 ${cfg.id} 关`;
+
+      const nameSpan = document.createElement("span");
+      nameSpan.className = "lvl-name";
+      nameSpan.textContent = unlocked ? cfg.name : "待解锁";
+
+      const starsSpan = document.createElement("span");
+      starsSpan.className = "lvl-stars";
+      starsSpan.textContent = `${"★".repeat(stars)}${"☆".repeat(3 - stars)}`;
+
+      btn.append(thumbDiv, numSpan, nameSpan, starsSpan);
       btn.addEventListener("click", () => {
         this.modalLevels.classList.add("hidden");
         this.modalStart.classList.add("hidden");
@@ -948,8 +1184,9 @@ class DragonRescueGame {
       });
       grid.appendChild(btn);
     });
+
     this.modalLevels.classList.remove("hidden");
   }
 }
 
-new DragonRescueGame();
+new EliminatePatternGame();
