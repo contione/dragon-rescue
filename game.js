@@ -1,20 +1,20 @@
-import { sound } from "./audio.js?v=6";
+import { sound } from "./audio.js?v=7";
 import {
   PALETTE,
   LEVEL_CONFIGS,
   buildLevel,
   getExposedPixels
-} from "./levels.js?v=6";
-import { GameRenderer } from "./renderer.js?v=6";
+} from "./levels.js?v=7";
+import { GameRenderer } from "./renderer.js?v=7";
 
-const STORAGE_KEY = "xiaochu_pixel_cars_v5";
+const STORAGE_KEY = "xiaochu_pixel_cars_v7";
 
 function loadProgress() {
   try {
     const raw = localStorage.getItem(STORAGE_KEY);
     if (raw) return JSON.parse(raw);
   } catch {}
-  return { current: 1, stars: {} };
+  return { unlocked: 1, current: 1, stars: {} };
 }
 
 function saveProgress(p) {
@@ -57,13 +57,16 @@ class PixelCarPuzzleGame {
     this.renderer = new GameRenderer(this.canvas);
 
     this.elLevel = document.getElementById("hud-level");
-    this.elArtLabel = document.getElementById("hud-art-label");
+    this.elTier = document.getElementById("hud-tier");
     this.elJamWarn = document.getElementById("jam-warning");
     this.elToast = document.getElementById("toast");
+    this.elSpeedBtn = document.getElementById("btn-speed");
+    this.elSpeedLabel = document.getElementById("speed-label");
 
     this.modalResult = document.getElementById("modal-result");
     this.modalLevels = document.getElementById("modal-levels");
 
+    this.speedMult = 1;
     this.currentLevelNum = Math.min(
       Math.max(1, this.progress.current || 1),
       LEVEL_CONFIGS.length
@@ -108,6 +111,13 @@ class PixelCarPuzzleGame {
       this.openLevelsModal();
     });
 
+    document.getElementById("btn-unlock-all").addEventListener("click", () => {
+      this.progress.unlocked = LEVEL_CONFIGS.length;
+      saveProgress(this.progress);
+      this.openLevelsModal();
+      this.showToast("已解锁全部 16 个关卡！");
+    });
+
     document.getElementById("btn-close-levels").addEventListener("click", () => {
       this.modalLevels.classList.add("hidden");
     });
@@ -125,13 +135,19 @@ class PixelCarPuzzleGame {
       this.loadLevel(this.currentLevelNum);
     });
 
-    // 4 Bottom Round Tools
+    this.elSpeedBtn.addEventListener("click", () => {
+      sound.init();
+      this.speedMult = this.speedMult === 1 ? 2 : 1;
+      this.elSpeedBtn.classList.toggle("fast", this.speedMult === 2);
+      this.elSpeedLabel.textContent = `速度x${this.speedMult}`;
+      this.showToast(this.speedMult === 2 ? "⏩ 已开启 2 倍速收集" : "已恢复 1 倍标准步速");
+    });
+
     document.getElementById("pw-clear").addEventListener("click", () => this.useToolClear());
     document.getElementById("pw-refresh").addEventListener("click", () => this.useToolRefresh());
     document.getElementById("pw-moveout").addEventListener("click", () => this.useToolMoveOut());
     document.getElementById("pw-upgrade").addEventListener("click", () => this.useToolUpgrade());
 
-    // Result Modal Buttons
     document.getElementById("btn-result-retry").addEventListener("click", () => {
       this.modalResult.classList.add("hidden");
       this.loadLevel(this.currentLevelNum);
@@ -152,9 +168,13 @@ class PixelCarPuzzleGame {
   loadLevel(levelNum) {
     this.currentLevelNum = levelNum;
     this.progress.current = levelNum;
+    if (levelNum > (this.progress.unlocked || 1)) {
+      this.progress.unlocked = levelNum;
+    }
     saveProgress(this.progress);
 
     const built = buildLevel(levelNum);
+    const pwCount = built.config.powerups || 2;
 
     this.state = {
       levelNum,
@@ -165,13 +185,14 @@ class PixelCarPuzzleGame {
       totalBlocks: built.totalBlocks,
       remainingBlocks: built.totalBlocks,
       clearedBlocks: 0,
+      laneCount: built.laneCount,
       lanes: built.lanes.map((lane) =>
         lane.map((car) => ({
           ...car,
           nudgeTimer: 0
         }))
       ),
-      laneSlides: [0, 0, 0, 0],
+      laneSlides: Array(built.laneCount).fill(0),
       unlockedSlots: 5,
       maxSlots: 6,
       dock: Array(6).fill(null),
@@ -182,14 +203,12 @@ class PixelCarPuzzleGame {
       thumbsUps: [],
       particles: [],
       tools: {
-        clear: 2,
-        refresh: 2,
-        moveout: 2,
-        upgrade: 2
+        clear: pwCount,
+        refresh: pwCount,
+        moveout: pwCount,
+        upgrade: pwCount
       },
       reviveUsed: false,
-      collectCooldown: 0,
-      stickerTimer: 1.8,
       catCheerTimer: 0,
       combo: 0,
       maxCombo: 0,
@@ -201,11 +220,16 @@ class PixelCarPuzzleGame {
     };
 
     this.elLevel.textContent = `第${built.config.id}关`;
-    this.elArtLabel.textContent = "v2.0";
+    this.elTier.textContent = built.config.tier || "进阶";
+    this.elTier.style.background = built.config.tierColor || "#3b82f6";
     this.elJamWarn.classList.add("hidden");
 
     this.renderer.computeLayout(this.state);
     this.updateToolUI();
+
+    if (built.config.tip) {
+      this.showToast(built.config.tip);
+    }
   }
 
   showToast(msg) {
@@ -214,10 +238,9 @@ class PixelCarPuzzleGame {
     clearTimeout(this.toastTimer);
     this.toastTimer = setTimeout(() => {
       this.elToast.classList.add("hidden");
-    }, 1700);
+    }, 2200);
   }
 
-  // Strictly Top-Row-First Car Deployment ("只能最上面的先出")!
   handleLaneCarTap(laneIndex, rowIndex) {
     const st = this.state;
     const lane = st.lanes[laneIndex];
@@ -226,11 +249,18 @@ class PixelCarPuzzleGame {
     if (rowIndex > 0) {
       sound.playBlocked();
       if (lane[rowIndex]) lane[rowIndex].nudgeTimer = 0.25;
-      this.showToast("只能先移出每一列最上方的车辆哦！");
+      this.showToast("只能先移出每列最上方的车辆哦！");
       return;
     }
 
-    // Find leftmost empty unlocked slot
+    const topCar = lane[0];
+    if ((topCar.frozen || 0) > 0) {
+      sound.playBlocked();
+      topCar.nudgeTimer = 0.26;
+      this.showToast(`❄️ 冰晶封锁中！请先从其他列驶出 ${topCar.frozen} 辆车破冰`);
+      return;
+    }
+
     let slotIdx = -1;
     for (let i = 0; i < st.unlockedSlots; i++) {
       if (st.dock[i] === null) {
@@ -241,20 +271,39 @@ class PixelCarPuzzleGame {
 
     if (slotIdx === -1) {
       sound.playBlocked();
+      topCar.nudgeTimer = 0.24;
       this.showToast(
         st.unlockedSlots < 6
-          ? "车位已满！可点击右侧「解锁」或下方「移出/升级」"
-          : "车位已满！可使用下方「移出」或「消除」疏通"
+          ? "车位已满！可点击右侧「解锁」或下方道具疏通"
+          : "车位已满！可使用「移出」或「消除」急救"
       );
       return;
     }
 
     const car = lane.shift();
-    // Smoothly slide remaining cars in this column UP from +1 row offset to 0!
     st.laneSlides[laneIndex] = 1.0;
     st.jamTimer = 0;
 
-    // Reserve target dock slot immediately so rapid multi-tapping works smoothly!
+    // Unveil new Row 0 car if it was a Mystery '?' car!
+    if (lane[0] && lane[0].mystery) {
+      lane[0].mystery = false;
+      const L = this.renderer.layout;
+      this.spawnConfetti(L.laneXs[laneIndex], L.row0CenterY, PALETTE[lane[0].color].roof, 8);
+    }
+
+    // Thaw Row 0 frozen cars in OTHER columns by 1!
+    const L = this.renderer.layout;
+    for (let ok = 0; ok < st.laneCount; ok++) {
+      if (ok === laneIndex || !st.lanes[ok].length) continue;
+      const oTop = st.lanes[ok][0];
+      if ((oTop.frozen || 0) > 0) {
+        oTop.frozen = Math.max(0, oTop.frozen - 1);
+        if (oTop.frozen === 0) {
+          this.spawnConfetti(L.laneXs[ok], L.row0CenterY, "#aef2ff", 10);
+        }
+      }
+    }
+
     st.dock[slotIdx] = {
       id: car.id,
       color: car.color,
@@ -266,7 +315,6 @@ class PixelCarPuzzleGame {
       pullCooldown: 0
     };
 
-    const L = this.renderer.layout;
     const sx = L.laneXs[laneIndex];
     const sy = L.row0CenterY;
     const targetSlot = L.slots[slotIdx];
@@ -281,16 +329,16 @@ class PixelCarPuzzleGame {
       sx,
       sy,
       cx: (sx + tx) / 2,
-      cy: Math.min(sy, ty) - 34,
+      cy: Math.min(sy, ty) - 32,
       tx,
       ty,
       sw: L.carW,
       sh: L.carH,
-      tw: targetSlot.w * 0.9,
-      th: targetSlot.h * 0.94,
-      maxTilt: Math.max(-0.42, Math.min(0.42, dx * 0.0028)),
+      tw: targetSlot.w * 0.88,
+      th: targetSlot.h * 0.92,
+      maxTilt: Math.max(-0.38, Math.min(0.38, dx * 0.0026)),
       t: 0,
-      duration: 0.34
+      duration: 0.34 / this.speedMult
     });
 
     sound.playCarDeploy();
@@ -300,20 +348,17 @@ class PixelCarPuzzleGame {
   unlockExtraSlot() {
     const st = this.state;
     if (st.unlockedSlots >= 6) return;
-    if (st.tools.upgrade > 0) {
-      st.tools.upgrade--;
-    }
+    if (st.tools.upgrade > 0) st.tools.upgrade--;
     st.unlockedSlots = 6;
     st.slotFlash[5] = 1;
     st.jamTimer = 0;
     const sl = this.renderer.layout.slots[5];
-    this.spawnConfetti(sl.x, sl.y, "#ffe042", 14);
+    this.spawnConfetti(sl.x, sl.y, "#ffe042", 12);
     sound.playTool();
     this.updateToolUI();
-    this.showToast("✨ 已成功解锁第 6 个停车位！");
+    this.showToast("✨ 已解锁第 6 个停车位！");
   }
 
-  // Tool 1: 消除 (Broom) — Sweeps up to 24 pixels matching parked or frontier colors, keeping car capacities 100% synced!
   useToolClear() {
     const st = this.state;
     if (st.status !== "playing") return;
@@ -322,7 +367,6 @@ class PixelCarPuzzleGame {
       return;
     }
 
-    // Prefer feeding currently parked cars first so jammed slots clear immediately!
     const activeCollectors = [
       ...st.dock.filter((c) => c && c.arrived && c.seats - c.incoming > 0),
       ...st.vipCars.filter((c) => c.seats - c.incoming > 0)
@@ -332,18 +376,16 @@ class PixelCarPuzzleGame {
     const L = this.renderer.layout;
 
     if (activeCollectors.length > 0) {
-      // Pull matching pixels from ANYWHERE on the board (bottom-up) straight into parked cars!
       for (const colCar of activeCollectors) {
         while (colCar.seats - colCar.incoming > 0 && swept < 25) {
           const pos = this.findAnyPixelOfColor(colCar.color);
           if (!pos) break;
-          this.launchRunnerToCollector(pos.r, pos.c, colCar, pos.c, swept * 0.045);
+          this.launchRunnerToCollector(pos.r, pos.c, colCar, pos.c, swept * 0.04);
           swept++;
         }
         if (swept >= 25) break;
       }
     } else {
-      // No parked cars waiting -> sweep exposed frontier blocks AND deduct exact capacity from tail queued cars!
       const exposed = getExposedPixels(st.board);
       for (const px of exposed.slice(0, 20)) {
         if (!this.deductOneSeatFromQueuedColor(px.color)) continue;
@@ -352,9 +394,12 @@ class PixelCarPuzzleGame {
         st.board[px.r][px.c] = null;
         st.remainingBlocks--;
         st.clearedBlocks++;
-        const x = L.boardLeft + (px.c + 0.5) * L.cell;
-        const y = L.boardTop + (px.r + 0.5) * L.cell;
-        this.spawnConfetti(x, y, PALETTE[px.color].roof, 5);
+        this.spawnConfetti(
+          L.boardLeft + (px.c + 0.5) * L.cell,
+          L.boardTop + (px.r + 0.5) * L.cell,
+          PALETTE[px.color].roof,
+          4
+        );
         swept++;
       }
     }
@@ -372,7 +417,6 @@ class PixelCarPuzzleGame {
     this.showToast(`🧹 清扫消除了 ${swept} 个像素方块！`);
   }
 
-  // Tool 2: 刷新 (Refresh) — Reorders the 4 car queues so frontier-exposed colors move right to Row 0!
   useToolRefresh() {
     const st = this.state;
     if (st.status !== "playing") return;
@@ -383,7 +427,12 @@ class PixelCarPuzzleGame {
 
     const allQueued = [];
     for (const lane of st.lanes) {
-      while (lane.length) allQueued.push(lane.shift());
+      while (lane.length) {
+        const c = lane.shift();
+        c.frozen = 0;
+        c.mystery = false;
+        allQueued.push(c);
+      }
     }
     if (allQueued.length <= 1) {
       this.showToast("待出车辆不足，无需刷新");
@@ -392,27 +441,23 @@ class PixelCarPuzzleGame {
 
     const exposed = getExposedPixels(st.board);
     const expScore = {};
-    for (const px of exposed) {
-      expScore[px.color] = (expScore[px.color] || 0) + 10;
-    }
+    for (const px of exposed) expScore[px.color] = (expScore[px.color] || 0) + 10;
 
     allQueued.sort(
-      (a, b) =>
-        (expScore[b.color] || 0) - (expScore[a.color] || 0) + (Math.random() - 0.5) * 6
+      (a, b) => (expScore[b.color] || 0) - (expScore[a.color] || 0) + (Math.random() - 0.5) * 5
     );
 
     allQueued.forEach((car, idx) => {
-      st.lanes[idx % 4].push(car);
+      st.lanes[idx % st.laneCount].push(car);
     });
-    st.laneSlides = [0.45, 0.45, 0.45, 0.45];
+    st.laneSlides = Array(st.laneCount).fill(0.45);
 
     st.tools.refresh--;
     sound.playTool();
     this.updateToolUI();
-    this.showToast("🔄 已刷新车队，当前所需颜色已排至最前排！");
+    this.showToast("🔄 已破冰揭秘并重排车流，所需颜色已排至最前！");
   }
 
-  // Tool 3: 移出 (Move Out) — Lifts up to 2 cars out of the dashed slots onto the VIP plaza strip above!
   useToolMoveOut() {
     const st = this.state;
     if (st.status !== "playing") return;
@@ -431,14 +476,12 @@ class PixelCarPuzzleGame {
       return;
     }
 
-    // Move up to 2 parked cars (starting from leftmost) up to VIP active buffer!
     let moved = 0;
     const L = this.renderer.layout;
     for (const idx of occupiedIndices.slice(0, 2)) {
       const car = st.dock[idx];
       st.dock[idx] = null;
 
-      // Re-target any in-flight runners aimed at this slot!
       const vipCar = {
         ...car,
         isVip: true,
@@ -451,11 +494,11 @@ class PixelCarPuzzleGame {
       for (const rb of st.runners) {
         if (rb.targetCar === car) {
           rb.targetCar = vipCar;
-          rb.ty = L.vipY - L.slotH * 0.35;
+          rb.ty = L.vipY - L.slotH * 0.34;
         }
       }
 
-      this.spawnConfetti(L.slots[idx].x, L.slots[idx].y, "#75e7fc", 10);
+      this.spawnConfetti(L.slots[idx].x, L.slots[idx].y, "#6ee2f7", 8);
       moved++;
     }
 
@@ -463,10 +506,9 @@ class PixelCarPuzzleGame {
     st.jamTimer = 0;
     sound.playTool();
     this.updateToolUI();
-    this.showToast(`🚗 已将 ${moved} 辆车移至上方临时区，腾出停车位！`);
+    this.showToast(`🚗 已将 ${moved} 辆车移至上方临时区，腾出车位！`);
   }
 
-  // Tool 4: 升级 (Upgrade) — Unlocks 6th slot first; if already unlocked, upgrades & super-vacuums 25 matching pixels!
   useToolUpgrade() {
     const st = this.state;
     if (st.status !== "playing") return;
@@ -480,7 +522,6 @@ class PixelCarPuzzleGame {
       return;
     }
 
-    // Super-vacuum up to 28 pixels into parked cars (or deploy & fill a top car!)
     const activeCollectors = [
       ...st.dock.filter((c) => c && c.arrived && c.seats - c.incoming > 0),
       ...st.vipCars.filter((c) => c.seats - c.incoming > 0)
@@ -496,7 +537,7 @@ class PixelCarPuzzleGame {
       while (colCar.seats - colCar.incoming > 0 && pulled < 28) {
         const pos = this.findAnyPixelOfColor(colCar.color);
         if (!pos) break;
-        this.launchRunnerToCollector(pos.r, pos.c, colCar, pos.c, pulled * 0.045);
+        this.launchRunnerToCollector(pos.r, pos.c, colCar, pos.c, pulled * 0.04);
         pulled++;
       }
       if (pulled >= 28) break;
@@ -528,7 +569,7 @@ class PixelCarPuzzleGame {
 
   deductOneSeatFromQueuedColor(color) {
     const st = this.state;
-    for (let k = 3; k >= 0; k--) {
+    for (let k = st.laneCount - 1; k >= 0; k--) {
       const lane = st.lanes[k];
       for (let i = lane.length - 1; i >= 0; i--) {
         if (lane[i].color === color && lane[i].seats > 0) {
@@ -548,7 +589,6 @@ class PixelCarPuzzleGame {
     st.jamTimer = 0;
     if (st.unlockedSlots < 6) st.unlockedSlots = 6;
 
-    // Move 2 parked cars to VIP buffer AND vacuum 20 matching pixels!
     const L = this.renderer.layout;
     let moved = 0;
     for (let i = 0; i < st.unlockedSlots && moved < 2; i++) {
@@ -568,7 +608,7 @@ class PixelCarPuzzleGame {
 
     sound.playTool();
     this.updateToolUI();
-    this.showToast("✨ 已移出疏通并解锁第 6 车位，继续闯关！");
+    this.showToast("✨ 已移出疏通并解锁第 6 车位，继续挑战！");
   }
 
   updateToolUI() {
@@ -584,22 +624,22 @@ class PixelCarPuzzleGame {
     document.getElementById("pw-upgrade").disabled = t.upgrade <= 0;
   }
 
-  spawnConfetti(x, y, baseColor, count = 8) {
-    const extras = [baseColor, "#ffe34d", "#ff6b8b", "#72f030", "#75e7fc"];
+  spawnConfetti(x, y, baseColor, count = 7) {
+    const extras = [baseColor, "#fce04b", "#fcb3d2", "#6ee82e", "#6ee2f7"];
     for (let i = 0; i < count; i++) {
       const ang = -Math.PI * 0.15 - Math.random() * Math.PI * 0.7;
-      const spd = 45 + Math.random() * 110;
+      const spd = 45 + Math.random() * 100;
       this.state.particles.push({
         x: x + (Math.random() - 0.5) * 10,
         y,
-        vx: Math.cos(ang) * spd + (Math.random() - 0.5) * 40,
-        vy: Math.sin(ang) * spd - 20,
-        r: 2.2 + Math.random() * 2.2,
+        vx: Math.cos(ang) * spd + (Math.random() - 0.5) * 35,
+        vy: Math.sin(ang) * spd - 18,
+        r: 2.0 + Math.random() * 2.0,
         rot: Math.random() * Math.PI,
         confetti: true,
         color: extras[i % extras.length],
-        life: 0.28 + Math.random() * 0.2,
-        maxLife: 0.48
+        life: 0.26 + Math.random() * 0.18,
+        maxLife: 0.44
       });
     }
   }
@@ -621,8 +661,7 @@ class PixelCarPuzzleGame {
     st.time += dt;
     if (st.catCheerTimer > 0) st.catCheerTimer = Math.max(0, st.catCheerTimer - dt);
 
-    // Smooth upward queue advance decay
-    for (let k = 0; k < 4; k++) {
+    for (let k = 0; k < st.laneCount; k++) {
       if (st.laneSlides[k] > 0.001) {
         st.laneSlides[k] *= Math.exp(-15 * dt);
         if (st.laneSlides[k] < 0.004) st.laneSlides[k] = 0;
@@ -632,7 +671,6 @@ class PixelCarPuzzleGame {
       }
     }
 
-    // Slot flash & car bounce decay
     for (let i = 0; i < st.slotFlash.length; i++) {
       if (st.slotFlash[i] > 0) st.slotFlash[i] = Math.max(0, st.slotFlash[i] - dt * 3.2);
     }
@@ -643,7 +681,6 @@ class PixelCarPuzzleGame {
       if (vc.bounce > 0) vc.bounce = Math.max(0, vc.bounce - dt * 7);
     }
 
-    // Thumbs-up stickers & particles
     for (let i = st.thumbsUps.length - 1; i >= 0; i--) {
       st.thumbsUps[i].life -= dt;
       if (st.thumbsUps[i].life <= 0) st.thumbsUps.splice(i, 1);
@@ -658,16 +695,6 @@ class PixelCarPuzzleGame {
       if (pt.life <= 0) st.particles.splice(i, 1);
     }
 
-    // Decay cute face stickers on blocks
-    for (let r = 0; r < st.rows; r++) {
-      for (let c = 0; c < st.cols; c++) {
-        const blk = st.board[r][c];
-        if (blk && blk.emojiTimer > 0) {
-          blk.emojiTimer = Math.max(0, blk.emojiTimer - dt);
-        }
-      }
-    }
-
     if (st.status !== "playing") return;
     st.elapsed += dt;
 
@@ -676,26 +703,10 @@ class PixelCarPuzzleGame {
       if (st.comboTimer <= 0) st.combo = 0;
     }
 
-    // Occasionally pop a cute tiny yellow face sticker on 1-2 remaining blocks (like 00:04 & 00:13 in video!)
-    st.stickerTimer -= dt;
-    if (st.stickerTimer <= 0) {
-      st.stickerTimer = 2.6 + Math.random() * 2.0;
-      const candidates = [];
-      for (let r = 2; r < st.rows - 1; r += 2) {
-        for (let c = 1; c < st.cols - 1; c += 3) {
-          if (st.board[r][c]) candidates.push(st.board[r][c]);
-        }
-      }
-      if (candidates.length > 0) {
-        const pick = candidates[Math.floor(Math.random() * candidates.length)];
-        pick.emoji = Math.random() < 0.55 ? "smile" : "pout";
-        pick.emojiTimer = 1.9;
-      }
-    }
-
-    this.updateLeapingCars(dt);
-    this.updateFrontierCollection(dt);
-    this.updateRunners(dt);
+    const simDt = dt * this.speedMult;
+    this.updateLeapingCars(simDt);
+    this.updateFrontierCollection(simDt);
+    this.updateRunners(simDt);
     this.checkWinOrJam(dt);
   }
 
@@ -728,7 +739,6 @@ class PixelCarPuzzleGame {
     const sx = L.boardLeft + (c + 0.5) * L.cell;
     const sy = L.boardTop + (r + 0.5) * L.cell;
 
-    // Sidewalk exit waypoint right below the carved breach so walkers march out cleanly onto the plaza!
     const wx = L.boardLeft + (exitCol + 0.5) * L.cell + (Math.random() - 0.5) * 6;
     const wy = L.boardBottom + 7;
 
@@ -736,7 +746,7 @@ class PixelCarPuzzleGame {
     let ty;
     if (collectorCar.isVip) {
       tx = collectorCar.renderX || L.w / 2;
-      ty = (collectorCar.renderY || L.vipY) - L.slotH * 0.34;
+      ty = (collectorCar.renderY || L.vipY) + L.slotH * 0.34;
     } else {
       const sIdx = st.dock.indexOf(collectorCar);
       const sl = L.slots[Math.max(0, sIdx)];
@@ -747,7 +757,6 @@ class PixelCarPuzzleGame {
     const d1 = Math.hypot(wx - sx, wy - sy);
     const d2 = Math.hypot(tx - wx, ty - wy);
     const totalDist = Math.max(30, d1 + d2);
-    // Natural chibi trotting speed (~195 px/s -> ~0.62s to 1.05s walk so every little step is clearly visible!)
     const duration = Math.max(0.58, Math.min(1.12, totalDist / 195)) + (Math.random() - 0.5) * 0.06;
     const splitU = Math.min(0.62, d1 / totalDist);
 
@@ -769,7 +778,6 @@ class PixelCarPuzzleGame {
     });
   }
 
-  // Per-car rhythmic marching dispatch (~1 walker every 0.105s per car -> lively visible conga-line parade!)
   updateFrontierCollection(dt) {
     const st = this.state;
 
@@ -789,7 +797,6 @@ class PixelCarPuzzleGame {
     const exposed = getExposedPixels(st.board);
     if (exposed.length === 0) return;
 
-    // Sort exposed bottom-first so closer curb walkers step out first in an orderly line!
     exposed.sort((a, b) => b.r - a.r);
 
     for (const car of collectors) {
@@ -829,10 +836,8 @@ class PixelCarPuzzleGame {
         car.seats = Math.max(0, car.seats - 1);
         car.bounce = 1;
 
-        // Hood confetti splash (exact match to video!)
-        this.spawnConfetti(rb.tx, rb.ty, PALETTE[rb.color].roof, 4);
+        this.spawnConfetti(rb.tx, rb.ty, PALETTE[rb.color].roof, 3);
 
-        // Car reached 0 -> pop 👍 Thumbs-Up and clear slot!
         if (car.seats <= 0 && car.incoming <= 0) {
           sound.playCarComplete();
           st.catCheerTimer = 0.65;
@@ -842,14 +847,14 @@ class PixelCarPuzzleGame {
             const vx = car.renderX || L.w / 2;
             const vy = car.renderY || L.vipY;
             if (vIdx !== -1) st.vipCars.splice(vIdx, 1);
-            this.spawnConfetti(vx, vy, PALETTE[car.color].roof, 14);
+            this.spawnConfetti(vx, vy, PALETTE[car.color].roof, 12);
             st.thumbsUps.push({ x: vx, y: vy, life: 0.65, maxLife: 0.65 });
           } else {
             const sIdx = st.dock.indexOf(car);
             if (sIdx !== -1) {
               const sl = L.slots[sIdx];
               st.dock[sIdx] = null;
-              this.spawnConfetti(sl.x, sl.y, PALETTE[car.color].roof, 14);
+              this.spawnConfetti(sl.x, sl.y, PALETTE[car.color].roof, 12);
               st.thumbsUps.push({ x: sl.x, y: sl.y, life: 0.65, maxLife: 0.65 });
             }
           }
@@ -861,7 +866,6 @@ class PixelCarPuzzleGame {
   checkWinOrJam(dt) {
     const st = this.state;
 
-    // Victory: all 784 pixel blocks collected!
     if (st.remainingBlocks <= 0 && st.runners.length === 0) {
       this.finishLevel(true);
       return;
@@ -878,7 +882,6 @@ class PixelCarPuzzleGame {
       return;
     }
 
-    // Check if any exposed pixel matches any active collector
     const exposed = getExposedPixels(st.board);
     const activeColors = new Set(
       [...activeSlots, ...st.vipCars].filter((c) => c && c.seats > 0).map((c) => c.color)
@@ -907,11 +910,14 @@ class PixelCarPuzzleGame {
     if (won) {
       const L = this.renderer.layout;
       for (let i = 0; i < 5; i++) {
-        this.spawnConfetti(L.w * (0.2 + i * 0.15), L.h * 0.35, "#ffe34d", 10);
+        this.spawnConfetti(L.w * (0.2 + i * 0.15), L.h * 0.35, "#fce04b", 10);
       }
       stars = !st.reviveUsed && st.unlockedSlots === 5 ? 3 : !st.reviveUsed ? 2 : 1;
       const prev = this.progress.stars[st.levelNum] || 0;
       this.progress.stars[st.levelNum] = Math.max(prev, stars);
+      if (st.levelNum >= (this.progress.unlocked || 1) && st.levelNum < LEVEL_CONFIGS.length) {
+        this.progress.unlocked = st.levelNum + 1;
+      }
       saveProgress(this.progress);
       sound.playVictory();
     } else {
@@ -919,10 +925,10 @@ class PixelCarPuzzleGame {
     }
 
     document.getElementById("result-title").textContent = won
-      ? `「${st.config.name}」消除成功！`
+      ? `「${st.config.name}」通关！`
       : "停车位已满！";
     document.getElementById("result-desc").textContent = won
-      ? `完美清空全部 ${st.totalBlocks} 颗像素方块！`
+      ? `完美消除全部 ${st.totalBlocks} 颗像素方块！`
       : "当前停靠车辆的颜色均被其他颜色方块遮挡";
 
     document.querySelectorAll("#result-stars .star-i").forEach((el, idx) => {
@@ -939,7 +945,7 @@ class PixelCarPuzzleGame {
     if (won) {
       btnRevive.classList.add("hidden");
       btnNext.classList.remove("hidden");
-      btnNext.textContent = st.levelNum < LEVEL_CONFIGS.length ? "下一关" : "回到第1关";
+      btnNext.textContent = st.levelNum < LEVEL_CONFIGS.length ? "挑战下一关" : "回到第1关";
     } else {
       btnNext.classList.add("hidden");
       btnRevive.classList.toggle("hidden", st.reviveUsed);
@@ -953,20 +959,32 @@ class PixelCarPuzzleGame {
   openLevelsModal() {
     const grid = document.getElementById("levels-grid");
     grid.innerHTML = "";
+    const maxUnlocked = this.progress.unlocked || 1;
 
     LEVEL_CONFIGS.forEach((cfg) => {
+      const unlocked = cfg.id <= maxUnlocked;
       const stars = this.progress.stars[cfg.id] || 0;
       const card = document.createElement("button");
       card.className = "gal-card";
       if (cfg.id === this.currentLevelNum) card.classList.add("current");
+      if (!unlocked) card.classList.add("locked");
+
+      const tierTag = document.createElement("span");
+      tierTag.className = "gal-tier-tag";
+      tierTag.style.background = cfg.tierColor || "#3b82f6";
+      tierTag.textContent = `${cfg.tier} · ${cfg.laneCount}列`;
 
       const thumb = document.createElement("div");
       thumb.className = "gal-thumb";
-      const cvs = document.createElement("canvas");
-      cvs.width = 56;
-      cvs.height = 56;
-      renderArtThumbnail(cvs, cfg.art);
-      thumb.appendChild(cvs);
+      if (unlocked) {
+        const cvs = document.createElement("canvas");
+        cvs.width = 50;
+        cvs.height = 57;
+        renderArtThumbnail(cvs, cfg.art);
+        thumb.appendChild(cvs);
+      } else {
+        thumb.innerHTML = `<svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="#7d94b2" stroke-width="2.3" stroke-linecap="round"><rect x="5" y="11" width="14" height="10" rx="3" fill="#c7d6ea"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/></svg>`;
+      }
 
       const num = document.createElement("span");
       num.className = "gal-num";
@@ -974,14 +992,18 @@ class PixelCarPuzzleGame {
 
       const name = document.createElement("span");
       name.className = "gal-name";
-      name.textContent = cfg.name;
+      name.textContent = unlocked ? cfg.name : "通关解锁";
 
       const starEl = document.createElement("span");
       starEl.className = "gal-stars";
       starEl.textContent = `${"★".repeat(stars)}${"☆".repeat(3 - stars)}`;
 
-      card.append(thumb, num, name, starEl);
+      card.append(tierTag, thumb, num, name, starEl);
       card.addEventListener("click", () => {
+        if (!unlocked) {
+          this.showToast(`请先通关第 ${maxUnlocked} 关（或点右上角「全部解锁」）`);
+          return;
+        }
         this.modalLevels.classList.add("hidden");
         this.loadLevel(cfg.id);
       });
