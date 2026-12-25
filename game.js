@@ -272,6 +272,20 @@ class PixelCarPuzzleGame {
       return;
     }
 
+    // When a matching top-row car is available, make the visible frontier
+    // color the meaningful decision. A mismatched car may still be staged
+    // only when no currently exposed color is available at the lane fronts.
+    const exposedColors = new Set(getExposedPixels(st.board).map((px) => px.color));
+    const hasReadyTopCar = st.lanes.some(
+      (otherLane) => otherLane[0] && exposedColors.has(otherLane[0].color)
+    );
+    if (hasReadyTopCar && !exposedColors.has(topCar.color)) {
+      sound.playBlocked();
+      topCar.nudgeTimer = 0.26;
+      this.showToast("先发有需求颜色的车辆，别让车位被暂时占满哦！");
+      return;
+    }
+
     let slotIdx = -1;
     for (let i = 0; i < st.unlockedSlots; i++) {
       if (st.dock[i] === null) {
